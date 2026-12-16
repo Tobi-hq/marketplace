@@ -1,0 +1,158 @@
+{
+  "schema_version": "1",
+  "source_name": "Tobi Official Marketplace",
+  "updated_at": "2026-12-16T08:45:51Z",
+  "plugins": [
+    {
+      "id": "tobi-official/web-search",
+      "name": "Web Search & Fetch",
+      "publisher": "tobi-official",
+      "summary": "Pluggable web search and Markdown page fetching supporting DeepSeek Search/Fetch, Tavily, Exa, Brave, Firecrawl, Jina, SearXNG, DuckDuckGo, and direct HTTP fallback.",
+      "license": "Apache-2.0",
+      "trust_tier": "official",
+      "capabilities": [
+        "backend"
+      ],
+      "tags": [
+        "search",
+        "fetch",
+        "web",
+        "deepseek"
+      ],
+      "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/web-search",
+      "latest": "0.1.0",
+      "versions": {
+        "0.1.0": {
+          "plugin_api": "1",
+          "tier": "stable",
+          "python_requires": ">=3.11",
+          "source": {
+            "kind": "git",
+            "url": "https://github.com/Tobi-hq/marketplace.git",
+            "commit": "9155eaed0d6bef0acf52fa755933ae1a1013afdd",
+            "subdir": "plugins/web-search"
+          },
+          "sha256_manifest": "1e8a917f40c5ef60cbdd5a62c13e36e07898789535b2d0b1332e946c66d3fa71",
+          "permissions": {
+            "fs_read": false,
+            "fs_write": false,
+            "network_hosts": [
+              "*"
+            ],
+            "spawn_subprocesses": false,
+            "sandbox_exec": false,
+            "rpc_read_thread": false,
+            "rpc_write_thread": false,
+            "kernel_in_process": false
+          },
+          "settings": {
+            "search_provider": {
+              "type": "string",
+              "title": "Search Provider",
+              "description": "Search backend used by web_search ('auto' selects the first configured key, falling back cleanly on rate limits or to DuckDuckGo).",
+              "default": "auto",
+              "enum": [
+                "auto",
+                "deepseek",
+                "tavily",
+                "exa",
+                "brave",
+                "searxng",
+                "duckduckgo"
+              ]
+            },
+            "fetch_provider": {
+              "type": "string",
+              "title": "Fetch Provider",
+              "description": "Page fetching backend used by web_fetch ('auto' tries configured cloud extractors before optional direct HTTP fallback).",
+              "default": "auto",
+              "enum": [
+                "auto",
+                "deepseek",
+                "tavily",
+                "exa",
+                "firecrawl",
+                "jina",
+                "direct"
+              ]
+            },
+            "searxng_url": {
+              "type": "string",
+              "title": "SearXNG Base URL",
+              "description": "Optional self-hosted SearXNG base URL (for example https://search.example.com) used when search_provider is 'searxng' or 'auto'.",
+              "default": ""
+            },
+            "default_max_results": {
+              "type": "integer",
+              "title": "Default Max Results",
+              "description": "Default maximum number of search results returned by web_search.",
+              "default": 5,
+              "minimum": 1,
+              "maximum": 20
+            },
+            "max_content_chars": {
+              "type": "integer",
+              "title": "Max Content Characters",
+              "description": "Upper character limit for fetched Markdown pages and inline search content.",
+              "default": 16000,
+              "minimum": 1000,
+              "maximum": 100000
+            },
+            "timeout_s": {
+              "type": "integer",
+              "title": "Request Timeout (seconds)",
+              "description": "HTTP request timeout per Search/Fetch provider attempt.",
+              "default": 20,
+              "minimum": 5,
+              "maximum": 120
+            },
+            "allow_direct_fallback": {
+              "type": "boolean",
+              "title": "Allow Direct HTTP Fallback",
+              "description": "When cloud fetch extractors are unconfigured or fail, fall back to direct public HTTP fetching with HTML-to-Markdown conversion.",
+              "default": true
+            }
+          },
+          "secrets": {
+            "DEEPSEEK_API_KEY": {
+              "title": "DeepSeek API Key",
+              "description": "Used for DeepSeek Search (POST /v1/tools/search) and Fetch (POST /v1/tools/fetch).",
+              "required": false,
+              "env_hint": "DEEPSEEK_API_KEY"
+            },
+            "TAVILY_API_KEY": {
+              "title": "Tavily API Key",
+              "description": "Used for Tavily Search and Extract APIs.",
+              "required": false,
+              "env_hint": "TAVILY_API_KEY"
+            },
+            "EXA_API_KEY": {
+              "title": "Exa API Key",
+              "description": "Used for Exa Search and Contents APIs.",
+              "required": false,
+              "env_hint": "EXA_API_KEY"
+            },
+            "BRAVE_API_KEY": {
+              "title": "Brave Search API Key",
+              "description": "Used for Brave Web Search API.",
+              "required": false,
+              "env_hint": "BRAVE_API_KEY"
+            },
+            "FIRECRAWL_API_KEY": {
+              "title": "Firecrawl API Key",
+              "description": "Used for Firecrawl Scrape Markdown API.",
+              "required": false,
+              "env_hint": "FIRECRAWL_API_KEY"
+            },
+            "JINA_API_KEY": {
+              "title": "Jina Reader API Key",
+              "description": "Optional Jina Reader bearer token for higher r.jina.ai rate limits.",
+              "required": false,
+              "env_hint": "JINA_API_KEY"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
