@@ -1,0 +1,17 @@
+[project]
+name = "tobi-marketplace"
+version = "0.1.0"
+description = "Official Tobi Plugin Marketplace"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["plugins"]
