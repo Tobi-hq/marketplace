@@ -24,3 +24,7 @@ This repository is registered by default as the `official` marketplace source in
 - `index.json` — Canonical Marketplace v1 index with pinned Git commits and `sha256_manifest` digests.
 - `plugins/<name>/` — Official lightweight Stable Tier (`plugin_api = "1"`) plugins.
 - `scripts/build_index.py` — Generates and validates `index.json` against `plugins/*/tobi-plugin.toml`.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE) — see [NOTICE](NOTICE) for attribution details.
