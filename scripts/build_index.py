@@ -43,10 +43,33 @@ def _lf_sha256(path: Path) -> str:
 def _extract_capabilities(man: dict[str, Any]) -> list[str]:
     caps = man.get("capabilities") or {}
     found: list[str] = []
-    for key in ("backend", "sandbox", "frontend", "skills", "themes"):
+    for key in (
+        "backend",
+        "sandbox",
+        "frontend",
+        "skills",
+        "themes",
+        "providers",
+        "triggers",
+        "sinks",
+        "mentions",
+    ):
         if caps.get(key):
             found.append(key)
     return found
+
+
+DEFAULT_TAGS: dict[str, list[str]] = {
+    "tobi-official/web-search": ["search", "fetch", "web", "deepseek"],
+    "tobi-official/chatgpt-subscription": [
+        "chatgpt",
+        "codex",
+        "openai",
+        "oauth",
+        "subscription",
+        "provider",
+    ],
+}
 
 
 def build_index_data(
@@ -92,6 +115,18 @@ def build_index_data(
             ver_meta["settings"] = raw["settings"]
         if raw.get("secrets"):
             ver_meta["secrets"] = raw["secrets"]
+        raw_providers = (raw.get("capabilities") or {}).get("providers")
+        if raw_providers:
+            ver_meta["providers"] = raw_providers
+
+        caps_list = _extract_capabilities(raw)
+        raw_tags = plug.get("tags")
+        if isinstance(raw_tags, list) and raw_tags:
+            tags = [str(t) for t in raw_tags]
+        elif prev_entry.get("tags"):
+            tags = [str(t) for t in prev_entry["tags"]]
+        else:
+            tags = list(DEFAULT_TAGS.get(pid) or caps_list)
 
         entry: dict[str, Any] = {
             "id": pid,
@@ -100,8 +135,8 @@ def build_index_data(
             "summary": str(plug.get("description") or ""),
             "license": str(plug.get("license") or "Apache-2.0"),
             "trust_tier": "official",
-            "capabilities": _extract_capabilities(raw),
-            "tags": ["search", "fetch", "web", "deepseek"],
+            "capabilities": caps_list,
+            "tags": tags,
             "homepage": f"https://github.com/Tobi-hq/marketplace/tree/main/{subdir}",
             "latest": version,
             "versions": {version: ver_meta},

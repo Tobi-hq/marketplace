@@ -1,0 +1,75 @@
+[plugin]
+id = "tobi-official/chatgpt-subscription"
+name = "ChatGPT Subscription (Codex)"
+version = "0.3.0"
+description = "Sign in with a ChatGPT Plus/Pro subscription via OAuth PKCE and use Codex models through Tobi's native OpenAI Responses transport."
+license = "Apache-2.0"
+tier = "stable"
+plugin_api = "1"
+python_requires = ">=3.11"
+dependencies = ["tobi-plugin-sdk>=1.0,<2.0"]
+
+[[capabilities.providers]]
+entry = "tobi_plugin_chatgpt_subscription.plugin:ChatGPTSubscriptionProvider"
+provider_id = "chatgpt-subscription"
+label = "ChatGPT Subscription (Codex)"
+mode = "native_adapter"
+protocol = "openai_responses"
+billing_mode = "subscription"
+profile = "frontier-cloud"
+auth_modes = ["oauth_pkce"]
+default_model = "gpt-6.3-astra"
+default_api_base = "https://chatgpt.com/backend-api/codex"
+requires_api_key = false
+docs_url = "https://chatgpt.com"
+supports_model_discovery = true
+
+[permissions]
+fs_read = false
+fs_write = false
+network_hosts = ["auth.openai.com", "chatgpt.com", "api.openai.com"]
+spawn_subprocesses = false
+sandbox_exec = false
+rpc_read_thread = false
+rpc_write_thread = false
+kernel_in_process = false
+theme_override = false
+provider_register = true
+
+[settings.remote_model_discovery]
+type = "boolean"
+title = "Remote Model Discovery"
+description = "When signed in, ask the Codex backend for the models your ChatGPT plan can use and fall back to the built-in list when discovery fails."
+default = true
+
+[settings.api_base]
+type = "string"
+title = "Codex Backend Base URL"
+description = "Override the ChatGPT Codex backend base URL used for model discovery and native Responses requests."
+default = "https://chatgpt.com/backend-api/codex"
+
+[settings.proxy_url]
+type = "string"
+title = "HTTP(S) Proxy URL"
+description = "Optional proxy (for example http://127.0.0.1:7890) used for plugin-side OAuth and model-discovery calls. Leave empty to use system/environment proxy settings."
+default = ""
+
+[settings.timeout_s]
+type = "integer"
+title = "HTTP Timeout (seconds)"
+description = "Timeout for plugin-side OAuth, refresh, and model-discovery requests."
+default = 30
+minimum = 5
+maximum = 120
+
+[settings.live_quota]
+type = "boolean"
+title = "Live Quota Lookup"
+description = "When Tobi asks for subscription quota (provider.quota), call the Codex /usage endpoint for a fresh snapshot. Falls back to captured x-codex-* response headers when disabled or unreachable."
+default = true
+
+[settings.client_version]
+type = "string"
+title = "Codex Client Version"
+description = "Client version reported in the User-Agent and model-discovery query string. Values below 1.0.0 are clamped to 1.0.0 because older versions receive an empty model catalog from the Codex backend."
+default = "1.0.0"

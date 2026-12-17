@@ -7,16 +7,18 @@ Official federated Git plugin marketplace (`index.json` schema v1) for [Tobi](ht
 | Plugin ID | Name | Version | Description |
 |---|---|---|---|
 | `tobi-official/web-search` | Web Search & Fetch | `0.1.0` | Pluggable web search (`web_search`) and Markdown page fetching (`web_fetch`) supporting DeepSeek Search/Fetch, Tavily, Exa, Brave, Firecrawl, Jina, SearXNG, DuckDuckGo, and SSRF-guarded direct HTTP fallback. |
+| `tobi-official/chatgpt-subscription` | ChatGPT Subscription (Codex) | `0.3.0` | Sign in with a ChatGPT Plus/Pro subscription via OAuth PKCE and use Codex models through Tobi's native OpenAI Responses transport with live quota reporting. |
 
 ## Install in Tobi
 
 This repository is registered by default as the `official` marketplace source in Tobi (`https://github.com/tobi-hq/marketplace.git`):
 
-1. **Tobi Desktop**: Open **Plugins -> Marketplace**, click **Sync**, search for `web-search`, and click **Install**.
+1. **Tobi Desktop**: Open **Plugins -> Marketplace**, click **Sync**, search for `web-search` or `chatgpt-subscription`, and click **Install**.
 2. **Tobi CLI**:
    ```bash
    tobi marketplace sync
    tobi plugin install tobi-official/web-search
+   tobi plugin install tobi-official/chatgpt-subscription
    ```
 
 ## Repository Layout
