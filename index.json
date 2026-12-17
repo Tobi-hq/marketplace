@@ -1,8 +1,118 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-16T08:45:51Z",
+  "updated_at": "2026-12-17T09:38:44Z",
   "plugins": [
+    {
+      "id": "tobi-official/chatgpt-subscription",
+      "name": "ChatGPT Subscription (Codex)",
+      "publisher": "tobi-official",
+      "summary": "Sign in with a ChatGPT Plus/Pro subscription via OAuth PKCE and use Codex models through Tobi's native OpenAI Responses transport.",
+      "license": "Apache-2.0",
+      "trust_tier": "official",
+      "capabilities": [
+        "providers"
+      ],
+      "tags": [
+        "chatgpt",
+        "codex",
+        "openai",
+        "oauth",
+        "subscription",
+        "provider"
+      ],
+      "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/chatgpt-subscription",
+      "latest": "0.3.0",
+      "versions": {
+        "0.3.0": {
+          "plugin_api": "1",
+          "tier": "stable",
+          "python_requires": ">=3.11",
+          "source": {
+            "kind": "git",
+            "url": "https://github.com/Tobi-hq/marketplace.git",
+            "commit": "012abce593da9116ae7e84fe3a86c8c3cb69dcee",
+            "subdir": "plugins/chatgpt-subscription"
+          },
+          "sha256_manifest": "e692cc3da1496c147dbe91f521f31c8c55fe0c4d3259f5a693883ecc92c55a1a",
+          "permissions": {
+            "fs_read": false,
+            "fs_write": false,
+            "network_hosts": [
+              "auth.openai.com",
+              "chatgpt.com",
+              "api.openai.com"
+            ],
+            "spawn_subprocesses": false,
+            "sandbox_exec": false,
+            "rpc_read_thread": false,
+            "rpc_write_thread": false,
+            "kernel_in_process": false,
+            "theme_override": false,
+            "provider_register": true
+          },
+          "settings": {
+            "remote_model_discovery": {
+              "type": "boolean",
+              "title": "Remote Model Discovery",
+              "description": "When signed in, ask the Codex backend for the models your ChatGPT plan can use and fall back to the built-in list when discovery fails.",
+              "default": true
+            },
+            "api_base": {
+              "type": "string",
+              "title": "Codex Backend Base URL",
+              "description": "Override the ChatGPT Codex backend base URL used for model discovery and native Responses requests.",
+              "default": "https://chatgpt.com/backend-api/codex"
+            },
+            "proxy_url": {
+              "type": "string",
+              "title": "HTTP(S) Proxy URL",
+              "description": "Optional proxy (for example http://127.0.0.1:7890) used for plugin-side OAuth and model-discovery calls. Leave empty to use system/environment proxy settings.",
+              "default": ""
+            },
+            "timeout_s": {
+              "type": "integer",
+              "title": "HTTP Timeout (seconds)",
+              "description": "Timeout for plugin-side OAuth, refresh, and model-discovery requests.",
+              "default": 30,
+              "minimum": 5,
+              "maximum": 120
+            },
+            "live_quota": {
+              "type": "boolean",
+              "title": "Live Quota Lookup",
+              "description": "When Tobi asks for subscription quota (provider.quota), call the Codex /usage endpoint for a fresh snapshot. Falls back to captured x-codex-* response headers when disabled or unreachable.",
+              "default": true
+            },
+            "client_version": {
+              "type": "string",
+              "title": "Codex Client Version",
+              "description": "Client version reported in the User-Agent and model-discovery query string. Values below 1.0.0 are clamped to 1.0.0 because older versions receive an empty model catalog from the Codex backend.",
+              "default": "1.0.0"
+            }
+          },
+          "providers": [
+            {
+              "entry": "tobi_plugin_chatgpt_subscription.plugin:ChatGPTSubscriptionProvider",
+              "provider_id": "chatgpt-subscription",
+              "label": "ChatGPT Subscription (Codex)",
+              "mode": "native_adapter",
+              "protocol": "openai_responses",
+              "billing_mode": "subscription",
+              "profile": "frontier-cloud",
+              "auth_modes": [
+                "oauth_pkce"
+              ],
+              "default_model": "gpt-6.3-astra",
+              "default_api_base": "https://chatgpt.com/backend-api/codex",
+              "requires_api_key": false,
+              "docs_url": "https://chatgpt.com",
+              "supports_model_discovery": true
+            }
+          ]
+        }
+      }
+    },
     {
       "id": "tobi-official/web-search",
       "name": "Web Search & Fetch",
