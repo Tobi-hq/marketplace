@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-17T09:38:44Z",
+  "updated_at": "2026-12-18T17:31:18Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
@@ -112,6 +112,80 @@
           ]
         }
       }
+    },
+    {
+      "id": "tobi-official/instaade",
+      "name": "InstaADE · InstaBox",
+      "publisher": "tobi-official",
+      "summary": "Manage InstaBox cloud sandboxes: bilingual (EN/ZH) WebView console, live status monitor, port forwarding, file sync telemetry, interactive topology, and cloud PTY.",
+      "license": "MIT",
+      "trust_tier": "official",
+      "capabilities": [
+        "backend",
+        "sandbox",
+        "frontend"
+      ],
+      "tags": [
+        "instabox",
+        "instaade",
+        "sandbox",
+        "cloud",
+        "pty",
+        "port-forward"
+      ],
+      "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/instaade",
+      "latest": "0.4.0",
+      "versions": {
+        "0.4.0": {
+          "plugin_api": "1",
+          "tier": "stable",
+          "python_requires": ">=3.11",
+          "source": {
+            "kind": "git",
+            "url": "https://github.com/Tobi-hq/marketplace.git",
+            "commit": "986786e6e785d2cab61558cbd2deef5b3f44df10",
+            "subdir": "plugins/instaade"
+          },
+          "sha256_manifest": "ea0600084168f8f857f4a896e11b4609e733cbfce62940c3f9734a7458232e7a",
+          "permissions": {
+            "network_hosts": [
+              "api.instabox.sh",
+              "ssh.instabox.sh",
+              "*.ssh.instabox.sh",
+              "127.0.0.1"
+            ],
+            "spawn_subprocesses": true,
+            "sandbox_exec": true
+          },
+          "settings": {
+            "instabox_cli": {
+              "type": "string",
+              "title": "InstaBox CLI Absolute Path (port forwarding only)",
+              "description": "Leave empty to auto-detect on PATH. Select only the trusted official binary; the API key is passed via environment variable during forwarding.",
+              "default": ""
+            },
+            "machine_id": {
+              "type": "string",
+              "title": "Default Machine ID",
+              "description": "Optional; an instance selected in the sidebar or target picker takes precedence.",
+              "default": ""
+            },
+            "remote_root": {
+              "type": "string",
+              "title": "Remote Project Absolute Path",
+              "default": "/data/workspace"
+            }
+          },
+          "secrets": {
+            "INSTABOX_API_KEY": {
+              "title": "InstaBox API Key",
+              "description": "Sent only to api.instabox.sh; never paste your key in chat.",
+              "required": true
+            }
+          }
+        }
+      },
+      "icon": "assets/instabox-logo.svg"
     },
     {
       "id": "tobi-official/web-search",
