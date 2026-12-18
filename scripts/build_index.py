@@ -69,6 +69,14 @@ DEFAULT_TAGS: dict[str, list[str]] = {
         "subscription",
         "provider",
     ],
+    "tobi-official/instaade": [
+        "instabox",
+        "instaade",
+        "sandbox",
+        "cloud",
+        "pty",
+        "port-forward",
+    ],
 }
 
 
@@ -141,6 +149,9 @@ def build_index_data(
             "latest": version,
             "versions": {version: ver_meta},
         }
+        raw_icon = str(plug.get("icon") or "").strip()
+        if raw_icon:
+            entry["icon"] = raw_icon
         plugins_out.append(entry)
 
     updated_at = (existing_index or {}).get("updated_at") or datetime.datetime.now(

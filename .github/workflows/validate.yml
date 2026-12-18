@@ -24,3 +24,4 @@ jobs:
         run: |
           PYTHONPATH=plugins/web-search/src pytest plugins/web-search/tests -v
           PYTHONPATH=plugins/chatgpt-subscription/src pytest plugins/chatgpt-subscription/tests -v
+          PYTHONPATH=plugins/instaade/src:plugins/instaade/tests pytest plugins/instaade/tests -v

@@ -2,3 +2,6 @@ Tobi Official Plugin Marketplace
 Copyright 2026 tobi-hq Contributors
 
 This product includes software developed at Tobi (https://github.com/tobi-hq/marketplace).
+
+plugins/instaade is licensed under the MIT License and builds on the InstaBox v1 API
+and machine lifecycle from InsForge/instaADE (https://github.com/InsForge/instaADE).

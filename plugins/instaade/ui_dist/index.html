@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>InstaBox Console</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" class="brand-logo">
+              <rect width="32" height="32" rx="7" fill="#000" />
+              <path
+                transform="translate(4.39 2.92) scale(0.82)"
+                d="M15.38 0L1.96 8.88C1.49 9.19 0.87 9.03 0.59 8.54C0.3 8.05 0.49 7.43 1 7.2L15.38 0ZM28.56 22.3L15.58 31.43C14.91 31.9 13.96 31.72 13.54 30.97C13.13 30.25 13.41 29.32 14.16 28.98L28.56 22.3ZM28.56 18.55L15.58 27.69C14.91 28.15 13.96 27.97 13.54 27.23C13.13 26.5 13.41 25.57 14.16 25.24L28.56 18.55ZM28.56 14.81L15.58 23.95C14.91 24.41 13.96 24.23 13.54 23.48C13.13 22.76 13.41 21.83 14.16 21.5L28.56 14.81ZM28.56 11.1L15.58 20.23C14.91 20.7 13.96 20.52 13.54 19.77C13.13 19.05 13.41 18.12 14.16 17.78L28.56 11.1ZM28.3 7.48L15.56 16.46C14.89 16.95 13.93 16.75 13.52 16.03C13.11 15.3 13.39 14.37 14.16 14.04L28.33 7.48H28.3ZM25.08 5.63L11.66 14.48C11.2 14.79 10.58 14.63 10.29 14.14C10.01 13.65 10.19 13.03 10.71 12.8L25.08 5.63ZM21.83 3.74L8.41 12.59C7.94 12.9 7.32 12.75 7.04 12.26C6.76 11.77 6.94 11.15 7.45 10.92L21.83 3.74ZM18.6 1.88L5.18 10.74C4.72 11.05 4.1 10.89 3.81 10.4C3.53 9.91 3.71 9.29 4.23 9.06L18.6 1.88ZM13.52 27.23L10.19 29.68C9.96 29.83 9.65 29.78 9.52 29.52C9.39 29.29 9.49 28.98 9.72 28.88L13.49 27.23H13.52ZM13.52 23.51L6.99 27.85C6.76 28 6.45 27.92 6.29 27.69C6.16 27.46 6.24 27.15 6.5 27.02C6.5 27.02 13.52 23.51 13.52 23.54V23.51ZM13.52 19.77L3.74 25.99C3.51 26.14 3.2 26.06 3.04 25.81C2.89 25.57 2.99 25.24 3.25 25.11C3.25 25.11 13.52 19.74 13.52 19.77ZM13.52 16.03L0.77 23.97C0.54 24.13 0.2 24.05 0.07 23.79C-0.08 23.56 0.02 23.23 0.28 23.1L13.54 16.03H13.52ZM10.29 14.14L0.77 20.23C0.54 20.39 0.23 20.31 0.07 20.05C-0.08 19.82 0.02 19.48 0.28 19.35L10.29 14.14ZM7.04 12.28L0.74 16.49C0.51 16.65 0.2 16.57 0.05 16.34H0.07C-0.06 16.1 0.02 15.79 0.28 15.66L7.07 12.31L7.04 12.28ZM3.81 10.43L0.74 12.72C0.54 12.88 0.2 12.83 0.07 12.59C-0.06 12.36 0.05 12.05 0.28 11.95L3.81 10.43Z"
+                fill="#fff"
+              />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <h1 data-i18n="brand_title">InstaBox Console</h1>
+            <p id="brand-sub" data-i18n="brand_sub_waiting">Waiting for plugin context…</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="pill pill-muted" id="selected-pill" data-i18n="selected_none">No machine selected</span>
+          <span class="pill" id="sync-status-pill" data-i18n-title="sync_title" title="Auto-refresh status">
+            <span class="dot"></span>
+            <span id="sync-status-text" data-i18n="sync_connecting">Connecting</span>
+          </span>
+          <button
+            class="btn btn-ghost btn-sm lang-toggle"
+            id="btn-lang-toggle"
+            type="button"
+            data-i18n="btn_lang_label"
+            data-i18n-title="btn_lang_title"
+            title="Switch language (EN / 中文)"
+          >
+            中文
+          </button>
+          <button
+            class="btn btn-ghost btn-icon"
+            id="btn-auto-refresh"
+            type="button"
+            data-i18n-title="btn_auto_refresh_title"
+            title="Pause / resume auto-refresh"
+          >
+            <svg viewBox="0 0 24 24" class="icon">
+              <path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button class="btn btn-secondary" id="btn-refresh" type="button">
+            <svg viewBox="0 0 24 24" class="icon">
+              <path
+                d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span data-i18n="btn_refresh">Refresh</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="banner" class="banner hidden" role="alert"></div>
+
+      <main class="content">
+        <section class="stats-grid" id="stats-grid" data-i18n-aria="aria_stats" aria-label="Overview stats"></section>
+
+        <section class="panel-section" id="section-machines">
+          <div class="section-head">
+            <div>
+              <h2 data-i18n="section_machines">Instances</h2>
+              <p class="muted" data-i18n="section_machines_sub">
+                Creating, starting, or resuming may incur charges; stopping ends processes and deleting is irreversible.
+              </p>
+            </div>
+            <div class="section-actions">
+              <button class="btn btn-primary" id="btn-new-machine" type="button">
+                <svg viewBox="0 0 24 24" class="icon">
+                  <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                <span data-i18n="btn_new_machine">New Machine</span>
+              </button>
+            </div>
+          </div>
+          <div class="cards-grid" id="machine-grid"></div>
+          <div class="empty-state hidden" id="machine-empty">
+            <strong data-i18n="machine_empty_title">No cloud sandboxes yet</strong>
+            <span data-i18n="machine_empty_sub">
+              Click "New Machine" to create your first InstaBox instance by template and size.
+            </span>
+          </div>
+        </section>
+
+        <div class="two-col">
+          <section class="panel" id="section-monitor">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="section_monitor">Live Status Monitor</h2>
+                <p class="muted" data-i18n="section_monitor_sub">
+                  Read-only sampling of CPU, memory, disk, and processes every 5s.
+                </p>
+              </div>
+              <div class="inline-controls">
+                <select
+                  id="monitor-machine"
+                  class="input input-sm"
+                  data-i18n-aria="aria_monitor_machine"
+                  aria-label="Target machine to monitor"
+                ></select>
+                <label class="check">
+                  <input type="checkbox" id="monitor-auto" checked />
+                  <span data-i18n="chk_auto">Auto</span>
+                </label>
+                <button class="btn btn-secondary btn-sm" id="btn-sample" type="button" data-i18n="btn_sample">
+                  Sample
+                </button>
+              </div>
+            </div>
+            <div id="monitor-content" class="monitor-content">
+              <div class="gauges" id="monitor-gauges"></div>
+              <div class="monitor-meta" id="monitor-meta"></div>
+              <div class="chart-wrap">
+                <div class="chart-head">
+                  <span data-i18n="chart_title">History Trend (last 90 samples)</span>
+                  <span class="legend-inline">
+                    <i class="legend-dot cpu"></i><span data-i18n="legend_cpu">CPU</span>
+                    <i class="legend-dot mem"></i><span data-i18n="legend_mem">Memory</span>
+                  </span>
+                </div>
+                <svg
+                  id="monitor-chart"
+                  class="chart"
+                  viewBox="0 0 520 120"
+                  preserveAspectRatio="none"
+                  data-i18n-aria="aria_chart"
+                  aria-label="Monitor history chart"
+                ></svg>
+              </div>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="th_proc">Process</th>
+                      <th data-i18n="th_pid">PID</th>
+                      <th class="num" data-i18n="th_rss">Mem RSS</th>
+                      <th data-i18n="th_cmd">Command</th>
+                    </tr>
+                  </thead>
+                  <tbody id="monitor-processes"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="empty-state" id="monitor-empty">
+              <strong data-i18n="monitor_empty_title">Select a running machine</strong>
+              <span data-i18n="monitor_empty_sub">Live metrics will appear here.</span>
+            </div>
+            <div class="inline-error hidden" id="monitor-error"></div>
+          </section>
+
+          <section class="panel" id="section-ports">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="section_ports">Port Forwarding</h2>
+                <p class="muted" data-i18n="section_ports_sub">
+                  Private 127.0.0.1 tunnels only; no public URLs are exposed.
+                </p>
+              </div>
+              <span class="badge" id="ports-count">0</span>
+            </div>
+            <div class="inline-warn hidden" id="cli-warning" data-i18n="cli_warning">
+              InstaBox CLI not found. Install the official CLI or set the absolute path in plugin setting instabox_cli.
+            </div>
+            <form class="port-form" id="port-form" autocomplete="off">
+              <div class="form-row">
+                <label class="field">
+                  <span data-i18n="lbl_machine">Machine</span>
+                  <select id="port-machine" class="input" required></select>
+                </label>
+                <label class="field">
+                  <span data-i18n="lbl_remote_port">Remote Port</span>
+                  <input id="port-remote" class="input" type="number" min="1" max="65535" placeholder="5173" required />
+                </label>
+                <label class="field">
+                  <span data-i18n="lbl_local_port">Local Port (optional)</span>
+                  <input
+                    id="port-local"
+                    class="input"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    data-i18n-placeholder="ph_auto"
+                    placeholder="Auto"
+                  />
+                </label>
+              </div>
+              <div class="form-row">
+                <label class="field">
+                  <span data-i18n="lbl_protocol">Protocol</span>
+                  <select id="port-protocol" class="input">
+                    <option value="http">http</option>
+                    <option value="https">https</option>
+                    <option value="tcp">tcp</option>
+                  </select>
+                </label>
+                <label class="field field-grow">
+                  <span data-i18n="lbl_label">Label (optional)</span>
+                  <input
+                    id="port-label"
+                    class="input"
+                    type="text"
+                    maxlength="60"
+                    data-i18n-placeholder="ph_port_label"
+                    placeholder="e.g. vite / api"
+                  />
+                </label>
+                <button class="btn btn-primary btn-form" id="btn-port-forward" type="submit" data-i18n="btn_port_forward">
+                  Forward
+                </button>
+              </div>
+            </form>
+            <div class="tunnel-list" id="tunnel-list"></div>
+            <div class="empty-state" id="tunnel-empty">
+              <strong data-i18n="tunnel_empty_title">No port forwards</strong>
+              <span data-i18n="tunnel_empty_sub">
+                Start a service on 127.0.0.1 in the sandbox, then add a forward above.
+              </span>
+            </div>
+          </section>
+        </div>
+
+        <div class="two-col two-col-wide">
+          <section class="panel" id="section-sync">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="section_sync">File Sync Progress</h2>
+                <p class="muted" data-i18n="section_sync_sub">
+                  Real-time progress of Tobi Core proxied file I/O and file sync.
+                </p>
+              </div>
+              <span class="badge badge-info" id="sync-engine-badge">core_fallback</span>
+            </div>
+            <div class="sync-totals" id="sync-totals"></div>
+            <div class="sub-head">
+              <h3 data-i18n="sync_active_title">Active Transfers</h3>
+              <span class="badge" id="sync-active-count">0</span>
+            </div>
+            <div class="transfer-list" id="sync-active"></div>
+            <div class="empty-state compact hidden" id="sync-active-empty">
+              <span data-i18n="sync_active_empty">No active file transfers.</span>
+            </div>
+            <div class="sub-head">
+              <h3 data-i18n="sync_recent_title">Recently Completed</h3>
+              <span class="muted small" data-i18n="sync_recent_keep">Keeps last 80</span>
+            </div>
+            <div class="transfer-list" id="sync-recent"></div>
+            <div class="empty-state compact hidden" id="sync-recent-empty">
+              <span data-i18n="sync_recent_empty">No proxied file transfer records yet.</span>
+            </div>
+          </section>
+
+          <section class="panel" id="section-topology">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="section_topo">Interactive Topology</h2>
+                <p class="muted" data-i18n="section_topo_sub">
+                  Drag to pan, scroll to zoom, click a node for details and quick actions.
+                </p>
+              </div>
+              <div class="inline-controls">
+                <button
+                  class="btn btn-ghost btn-icon"
+                  id="topo-zoom-out"
+                  type="button"
+                  data-i18n-title="topo_zoom_out"
+                  title="Zoom out"
+                >
+                  −
+                </button>
+                <button
+                  class="btn btn-ghost btn-icon"
+                  id="topo-zoom-in"
+                  type="button"
+                  data-i18n-title="topo_zoom_in"
+                  title="Zoom in"
+                >
+                  ＋
+                </button>
+                <button class="btn btn-secondary btn-sm" id="topo-reset" type="button" data-i18n="topo_reset">
+                  Reset View
+                </button>
+              </div>
+            </div>
+            <div class="topo-wrap">
+              <svg
+                id="topology"
+                class="topology"
+                viewBox="0 0 1000 520"
+                role="img"
+                data-i18n-aria="aria_topo"
+                aria-label="InstaBox Topology"
+              ></svg>
+              <div class="topo-legend">
+                <span><i class="legend-dot local"></i><span data-i18n="legend_local">Local</span></span>
+                <span><i class="legend-dot cloud"></i><span data-i18n="legend_cloud">Cloud</span></span>
+                <span><i class="legend-dot running"></i><span data-i18n="legend_running">Running</span></span>
+                <span><i class="legend-dot tunnel"></i><span data-i18n="legend_tunnel">Tunnel</span></span>
+                <span><i class="legend-dot session"></i><span data-i18n="legend_session">Session</span></span>
+              </div>
+            </div>
+            <div id="topo-detail" class="topo-detail">
+              <span class="muted" data-i18n="topo_hint">Click a node in the topology to view details.</span>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel" id="section-logs">
+          <div class="panel-head">
+            <div>
+              <h2 data-i18n="section_logs">Live Logs</h2>
+              <p class="muted" data-i18n="section_logs_sub">
+                Unified stream of plugin actions, sessions, tunnels, API, and file sync events.
+              </p>
+            </div>
+            <div class="inline-controls log-controls">
+              <select id="log-level" class="input input-sm" data-i18n-aria="aria_log_level" aria-label="Log level">
+                <option value="" data-i18n="all_levels">All levels</option>
+                <option value="error">error</option>
+                <option value="warn">warn</option>
+                <option value="info">info</option>
+                <option value="debug">debug</option>
+              </select>
+              <select id="log-source" class="input input-sm" data-i18n-aria="aria_log_source" aria-label="Log source">
+                <option value="" data-i18n="all_sources">All sources</option>
+                <option value="plugin">plugin</option>
+                <option value="web">web</option>
+                <option value="command">command</option>
+                <option value="session">session</option>
+                <option value="tunnel">tunnel</option>
+                <option value="api">api</option>
+              </select>
+              <select
+                id="log-machine"
+                class="input input-sm"
+                data-i18n-aria="aria_log_machine"
+                aria-label="Filter logs by machine"
+              >
+                <option value="" data-i18n="all_machines_opt">All machines</option>
+              </select>
+              <input
+                id="log-search"
+                class="input input-sm"
+                type="search"
+                data-i18n-placeholder="ph_log_search"
+                data-i18n-aria="aria_log_search"
+                placeholder="Search logs…"
+                aria-label="Search logs"
+              />
+              <label class="check">
+                <input type="checkbox" id="log-autoscroll" checked />
+                <span data-i18n="chk_autoscroll">Auto-scroll</span>
+              </label>
+              <button class="btn btn-secondary btn-sm" id="btn-log-pause" type="button" data-i18n="btn_pause">
+                Pause
+              </button>
+              <button class="btn btn-ghost btn-sm" id="btn-log-clear" type="button" data-i18n="btn_clear_view">
+                Clear View
+              </button>
+            </div>
+          </div>
+          <div class="log-feed" id="log-feed" aria-live="polite"></div>
+          <div class="empty-state compact hidden" id="log-empty">
+            <span data-i18n="log_empty">
+              No logs yet. Events appear in real time when you manage machines, tunnels, or sync.
+            </span>
+          </div>
+          <div class="tail-box">
+            <div class="tail-head">
+              <h3 data-i18n="tail_title">Remote Log File (relative to remote_root)</h3>
+              <div class="inline-controls">
+                <select
+                  id="tail-machine"
+                  class="input input-sm"
+                  data-i18n-aria="aria_tail_machine"
+                  aria-label="Remote log target machine"
+                ></select>
+                <input
+                  id="tail-path"
+                  class="input input-sm tail-path"
+                  type="text"
+                  data-i18n-placeholder="ph_tail_path"
+                  data-i18n-aria="aria_tail_path"
+                  placeholder="e.g. logs/app.log"
+                  aria-label="Remote log path"
+                />
+                <button class="btn btn-secondary btn-sm" id="btn-tail-toggle" type="button" data-i18n="btn_tail_start">
+                  Start Tail
+                </button>
+              </div>
+            </div>
+            <div class="tail-status muted" id="tail-status" data-i18n="tail_idle">Not tailing.</div>
+            <pre class="tail-content hidden" id="tail-content"></pre>
+          </div>
+        </section>
+      </main>
+
+      <div id="modal-root"></div>
+      <div id="toast-root" class="toast-root" aria-live="polite"></div>
+    </div>
+    <script src="i18n.js"></script>
+    <script src="bridge.js"></script>
+    <script src="core.js"></script>
+    <script src="views.js"></script>
+    <script src="topology.js"></script>
+    <script src="modals.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,69 @@
+[plugin]
+id = "tobi-official/instaade"
+name = "InstaADE · InstaBox"
+version = "0.4.0"
+description = "Manage InstaBox cloud sandboxes: bilingual (EN/ZH) WebView console, live status monitor, port forwarding, file sync telemetry, interactive topology, and cloud PTY."
+icon = "assets/instabox-logo.svg"
+license = "MIT"
+tier = "stable"
+plugin_api = "1"
+python_requires = ">=3.11"
+dependencies = ["tobi-plugin-sdk>=1.0,<2.0"]
+
+[capabilities.backend]
+entry = "instaade.plugin:app"
+commands = ["instabox"]
+rpc_namespace = "ext.tobi-official.instaade"
+
+[capabilities.sandbox]
+entry = "instaade.sandbox:InstaboxBackend"
+backend_id = "instabox"
+kind = "remote_cloud"
+fs_mode = "proxied"
+supported_policies = ["danger-full-access"]
+supports_suspend_resume = true
+supports_port_forward = true
+supports_pty = true
+supports_targets = true
+
+[[capabilities.frontend.webview_slots]]
+id = "instabox-fleet"
+slot = "workbench.left_rail"
+title = "InstaBox"
+icon = "cloud"
+assets_dir = "ui_dist"
+entry_html = "index.html"
+default_pinned = true
+order = 50
+
+[permissions]
+network_hosts = [
+    "api.instabox.sh",
+    "ssh.instabox.sh",
+    "*.ssh.instabox.sh",
+    "127.0.0.1",
+]
+spawn_subprocesses = true
+sandbox_exec = true
+
+[secrets.INSTABOX_API_KEY]
+title = "InstaBox API Key"
+description = "Sent only to api.instabox.sh; never paste your key in chat."
+required = true
+
+[settings.instabox_cli]
+type = "string"
+title = "InstaBox CLI Absolute Path (port forwarding only)"
+description = "Leave empty to auto-detect on PATH. Select only the trusted official binary; the API key is passed via environment variable during forwarding."
+default = ""
+
+[settings.machine_id]
+type = "string"
+title = "Default Machine ID"
+description = "Optional; an instance selected in the sidebar or target picker takes precedence."
+default = ""
+
+[settings.remote_root]
+type = "string"
+title = "Remote Project Absolute Path"
+default = "/data/workspace"
