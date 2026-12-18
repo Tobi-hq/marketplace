@@ -30,6 +30,12 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(plug["tier"], "stable")
         self.assertEqual(plug["plugin_api"], "1")
         self.assertEqual(plug["version"], "0.3.0")
+        self.assertEqual(plug["icon"], "assets/chatgpt-logo.svg")
+        icon_path = PLUGIN_DIR / plug["icon"]
+        self.assertTrue(icon_path.is_file(), icon_path)
+        svg = icon_path.read_text(encoding="utf-8")
+        self.assertIn("<svg", svg)
+        self.assertNotIn("<script", svg.lower())
         deps = plug["dependencies"]
         self.assertTrue(deps)
         for dep in deps:
