@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-18T17:31:18Z",
+  "updated_at": "2026-12-18T17:34:20Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
@@ -31,10 +31,10 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "012abce593da9116ae7e84fe3a86c8c3cb69dcee",
+            "commit": "d133dcf5bf02ff0b9b571cb70a9d1d324cb247f1",
             "subdir": "plugins/chatgpt-subscription"
           },
-          "sha256_manifest": "e692cc3da1496c147dbe91f521f31c8c55fe0c4d3259f5a693883ecc92c55a1a",
+          "sha256_manifest": "ef02e0a23068512ead09550ee6b2f6fb349b62f107d21fc801176446d6b5298c",
           "permissions": {
             "fs_read": false,
             "fs_write": false,
@@ -111,7 +111,8 @@
             }
           ]
         }
-      }
+      },
+      "icon": "assets/chatgpt-logo.svg"
     },
     {
       "id": "tobi-official/instaade",
