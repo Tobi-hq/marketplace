@@ -63,7 +63,56 @@
     var mountEl = document.createElement("div");
     mountEl.style.width = "100%";
     mountEl.style.height = "100%";
+    mountEl.style.display = "flex";
+    mountEl.style.flexDirection = "column";
     $body.appendChild(mountEl);
+
+    var compMount = mountEl;
+    if (String(current.id || "").toLowerCase().indexOf("univer") !== -1) {
+      var bar = document.createElement("div");
+      bar.style.cssText =
+        "display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid var(--border);flex-shrink:0;align-items:center;";
+      var inp = document.createElement("input");
+      inp.type = "text";
+      inp.value = current.filePath || "";
+      inp.placeholder = "输入 .univer 路径，例如 univer-demo/demo.univer";
+      inp.style.cssText =
+        "flex:1;min-width:0;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);font-size:12px;";
+      var openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.textContent = "打开";
+      openBtn.style.cssText =
+        "padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:var(--card);cursor:pointer;font-size:12px;";
+      var triggerOpen = function () {
+        var fp = inp.value.trim().replace(/^\/+/, "");
+        current.filePath = fp;
+        if (fp) {
+          var sid = encodeURIComponent(currentContext.threadId || "tobi-session");
+          var encPath = fp.split("/").map(encodeURIComponent).join("/");
+          current.contentId = "dsh-resource://file/session/" + sid + "/" + encPath;
+        } else {
+          current.contentId = "";
+        }
+        renderTabs();
+      };
+      openBtn.addEventListener("click", triggerOpen);
+      inp.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") triggerOpen();
+      });
+      bar.appendChild(inp);
+      bar.appendChild(openBtn);
+      mountEl.appendChild(bar);
+
+      compMount = document.createElement("div");
+      compMount.style.cssText = "flex:1;min-height:0;overflow:auto;position:relative;";
+      mountEl.appendChild(compMount);
+      if (!current.contentId) {
+        compMount.innerHTML =
+          '<div class="sp-empty">在上方输入工作区内的 <code>.univer</code> 文件路径后回车，即可在右侧栏预览表格/文档。</div>';
+        return;
+      }
+    }
+
     try {
       if (window.preact && typeof window.preact.render === "function") {
         var defaultScope = {
@@ -101,10 +150,10 @@
             }
           } catch (_) {}
         }
-        window.preact.render(rt.reactImpl.createElement(CompFn, props), mountEl);
+        window.preact.render(rt.reactImpl.createElement(CompFn, props), compMount);
       }
     } catch (err) {
-      mountEl.textContent = "侧栏组件渲染失败：" + (err && err.message ? err.message : String(err));
+      compMount.textContent = "侧栏组件渲染失败：" + (err && err.message ? err.message : String(err));
     }
   }
 
