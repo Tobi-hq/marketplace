@@ -120,7 +120,7 @@
     var vh = window.innerHeight || 0;
 
     function visit(parent, depth) {
-      if (!parent || !parent.children || depth > 8) return;
+      if (!parent || !parent.children || depth > 12) return;
       for (var c = 0; c < parent.children.length; c += 1) {
         var el = parent.children[c];
         if (!el || el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.hidden) continue;
@@ -278,4 +278,6 @@
   setTimeout(syncOverlays, 1200);
   setInterval(syncOverlays, 6000);
   setInterval(rt.refreshSessions, 15000);
+  // Keep clip-path hit_rects synced even when widgets move via CSS/WAAPI animations without DOM mutations
+  setInterval(function () { pushHitRects(false); }, 250);
 })();
