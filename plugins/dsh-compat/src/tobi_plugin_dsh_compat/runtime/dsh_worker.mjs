@@ -67,6 +67,25 @@ const loadedPlugins = new Map();
 // Virtual in-memory webServer route table (zero host TCP ports opened).
 /** @type {Array<{pluginId: string, kind: string, path: string, handler: Function}>} */
 const webServerRoutes = [];
+const liveSessions = new Map();
+
+function upsertLiveSession(sessionId, cwd) {
+  const sid = String(sessionId || "tobi-session");
+  const workDir = String(cwd || process.cwd());
+  const sessionObj = {
+    id: sid,
+    sessionId: sid,
+    cwd: workDir,
+    workspace: workDir,
+    header: {
+      id: sid,
+      cwd: workDir,
+      workspace: workDir,
+    },
+  };
+  liveSessions.set(sid, sessionObj);
+  return sessionObj;
+}
 
 function createCordisContext(pluginState) {
   const disposers = pluginState.disposers;
@@ -241,6 +260,18 @@ function createCordisContext(pluginState) {
     },
   };
 
+  const sessionsService = {
+    get(id) {
+      return liveSessions.get(String(id || "")) || liveSessions.values().next().value;
+    },
+    getLive(id) {
+      return sessionsService.get(id);
+    },
+    list() {
+      return Array.from(liveSessions.values());
+    },
+  };
+
   const providedServices = new Map();
 
   const ctx = {
@@ -254,6 +285,7 @@ function createCordisContext(pluginState) {
     credentials: credentialsService,
     skills: skillsService,
     systemPrompt: systemPromptService,
+    sessions: sessionsService,
     logger: {
       info: (...a) => writeErr(`[${pluginState.id}]`, ...a),
       warn: (...a) => writeErr(`[${pluginState.id}:warn]`, ...a),
@@ -376,6 +408,7 @@ function createCordisContext(pluginState) {
       if (serviceName === "credentials") return credentialsService;
       if (serviceName === "skills") return skillsService;
       if (serviceName === "systemPrompt") return systemPromptService;
+      if (serviceName === "sessions") return sessionsService;
       if (providedServices.has(serviceName)) return providedServices.get(serviceName);
       return undefined;
     },
@@ -397,6 +430,7 @@ function createCordisContext(pluginState) {
         "credentials",
         "skills",
         "systemPrompt",
+        "sessions",
         ...providedServices.keys(),
       ]);
       const satisfied = reqList.every((d) => available.has(d));
@@ -632,13 +666,20 @@ async function handleInvokeTool(params) {
     throw new Error(`Bridged dsh tool not found: '${toolName}'`);
   }
 
+  const sid = String(params.session_id || "tobi-session");
+  const workDir = String(params.cwd || process.cwd());
+  const sessionObj = upsertLiveSession(sid, workDir);
+
   const execCtx = {
-    sessionId: String(params.session_id || "tobi-session"),
-    cwd: String(params.cwd || process.cwd()),
+    sessionId: sid,
+    session: sessionObj,
+    cwd: workDir,
+    workspace: workDir,
+    workspaceRoot: workDir,
     signal: new AbortController().signal,
     agent: {
       id: "tobi-dsh-bridge",
-      sessionId: String(params.session_id || "tobi-session"),
+      sessionId: sid,
     },
     toolName,
     pluginId: matchedPlugin.id,

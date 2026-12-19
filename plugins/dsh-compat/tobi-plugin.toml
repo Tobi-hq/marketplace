@@ -1,7 +1,7 @@
 [plugin]
 id = "tobi-official/dsh-compat"
 name = "DeepSeek Harness (dsh) Sandboxed Bridge"
-version = "0.5.30"
+version = "0.5.31"
 description = "Run pinned-ABI DeepSeek Harness (dsh) plugins inside an isolated subprocess with host env scrubbing, SHA-256 trust pinning, and sandboxed WebView console."
 icon = "assets/dsh-logo.svg"
 license = "Apache-2.0"

@@ -802,19 +802,22 @@ class DshBridgeManager:
         args: dict[str, Any] | None = None,
         *,
         plugin_id: str | None = None,
+        session_id: str | None = None,
+        cwd: str | None = None,
         timeout: float = 30.0,
     ) -> dict[str, Any]:
         if not self.is_running:
             raise RuntimeError("No dsh plugins loaded (worker not running)")
-        return await self._rpc(
-            "invoke_tool",
-            {
-                "tool_name": tool_name,
-                "plugin_id": plugin_id,
-                "args": args or {},
-            },
-            timeout=timeout,
-        )
+        payload: dict[str, Any] = {
+            "tool_name": tool_name,
+            "plugin_id": plugin_id,
+            "args": args or {},
+        }
+        if session_id:
+            payload["session_id"] = session_id
+        if cwd:
+            payload["cwd"] = cwd
+        return await self._rpc("invoke_tool", payload, timeout=timeout)
 
     async def invoke_command(
         self,

@@ -128,12 +128,21 @@ async def dsh_invoke_tool(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         return ToolResult(ok=False, output="tool_name is required")
     plugin_id = str(args.get("plugin_id") or "").strip() or None
     tool_args = args.get("args") if isinstance(args.get("args"), dict) else {}
+    session_id = str(getattr(ctx, "thread_id", "") or "tobi-session")
+    cwd = str(
+        getattr(ctx, "workspace", "")
+        or getattr(ctx, "workspace_root", "")
+        or getattr(ctx, "cwd", "")
+        or ""
+    )
 
     try:
         res = await manager.invoke_tool(
             tool_name,
             tool_args,
             plugin_id=plugin_id,
+            session_id=session_id,
+            cwd=cwd or None,
             timeout=cfg["timeout"],
         )
     except Exception as exc:
