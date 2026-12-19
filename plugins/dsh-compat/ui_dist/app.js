@@ -1,4 +1,4 @@
-/* Tobi UI Bridge v1 client + interactive console for tobi-official/dsh-compat */
+/* Tobi UI Bridge v1 client + list/detail/modal console for tobi-official/dsh-compat v0.3.0 */
 (function () {
   "use strict";
 
@@ -7,8 +7,9 @@
   var pending = {};
   var state = {
     status: null,
-    plugins: [],
-    pendingPath: "",
+    bundles: [],
+    selectedSourcePath: null,
+    pendingInstallPath: "",
     activeTool: null,
   };
 
@@ -71,16 +72,12 @@
       delete pending[data.id];
       window.clearTimeout(req.timer);
       if (data.error) {
-        rejectReq(req, (data.error && data.error.message) || "RPC 调用失败");
+        req.reject(new Error(String((data.error && data.error.message) || "RPC 调用失败")));
       } else {
         req.resolve(data.result);
       }
     }
   });
-
-  function rejectReq(req, msg) {
-    req.reject(new Error(String(msg)));
-  }
 
   function esc(str) {
     return String(str == null ? "" : str)
@@ -90,6 +87,44 @@
       .replace(/"/g, "&quot;");
   }
 
+  // Safe lightweight Markdown -> HTML (escaped first, no raw HTML passthrough)
+  function renderMarkdownSafe(md) {
+    if (!md || !md.trim()) return '<p class="muted">该插件未提供 README 说明。</p>';
+    var lines = md.replace(/\r\n/g, "\n").split("\n").slice(0, 120);
+    var out = [];
+    lines.forEach(function (line) {
+      var t = line.trim();
+      if (!t) return;
+      var safe = esc(t).replace(/`([^`]+)`/g, "<code>$1</code>");
+      if (/^###\s+/.test(t)) {
+        out.push("<h3>" + safe.replace(/^###\s+/, "") + "</h3>");
+      } else if (/^##\s+/.test(t)) {
+        out.push("<h2>" + safe.replace(/^##\s+/, "") + "</h2>");
+      } else if (/^#\s+/.test(t)) {
+        out.push("<h1>" + safe.replace(/^#\s+/, "") + "</h1>");
+      } else if (/^>\s+/.test(t)) {
+        out.push("<blockquote>" + safe.replace(/^&gt;\s+/, "") + "</blockquote>");
+      } else if (/^[-*]\s+/.test(t)) {
+        out.push("<p>• " + safe.replace(/^[-*]\s+/, "") + "</p>");
+      } else {
+        out.push("<p>" + safe + "</p>");
+      }
+    });
+    return out.join("");
+  }
+
+  function renderIconHtml(bundle) {
+    if (bundle.icon_data_url) {
+      return '<div class="plugin-icon"><img src="' + esc(bundle.icon_data_url) + '" alt="" /></div>';
+    }
+    var initial = String(bundle.name || "DS").replace(/^@[^/]+\//, "").slice(0, 2).toUpperCase();
+    return '<div class="plugin-icon">' + esc(initial) + "</div>";
+  }
+
+  // DOM refs
+  var $listView = document.getElementById("list-view");
+  var $detailView = document.getElementById("detail-view");
+  var $detailContent = document.getElementById("detail-content");
   var $envBanner = document.getElementById("env-banner");
   var $pluginList = document.getElementById("plugin-list");
   var $loadedCount = document.getElementById("loaded-count");
@@ -100,14 +135,23 @@
   var $runnerOutput = document.getElementById("runner-output");
 
   var $modal = document.getElementById("modal-backdrop");
+  var $modalTitle = document.getElementById("modal-title");
+  var $modalSub = document.getElementById("modal-sub");
+  var $stepInput = document.getElementById("modal-step-input");
+  var $stepDone = document.getElementById("modal-step-done");
+  var $footInput = document.getElementById("modal-foot-input");
+  var $footDone = document.getElementById("modal-foot-done");
   var $inputSpec = document.getElementById("input-spec");
   var $selectRegistry = document.getElementById("select-registry");
-  var $modalAudit = document.getElementById("modal-audit");
   var $modalError = document.getElementById("modal-error");
+  var $modalDoneError = document.getElementById("modal-done-error");
+  var $summaryCard = document.getElementById("installed-summary-card");
+  var $auditBox = document.getElementById("installed-audit-box");
+  var $detailsBody = document.getElementById("installed-details-body");
   var $btnModalInstall = document.getElementById("btn-modal-install");
   var $btnModalAudit = document.getElementById("btn-modal-audit");
   var $btnModalTheme = document.getElementById("btn-modal-theme");
-  var $btnModalTrustLoad = document.getElementById("btn-modal-trust-load");
+  var $btnModalTrustEnable = document.getElementById("btn-modal-trust-enable");
 
   function renderEnv() {
     var st = state.status;
@@ -132,14 +176,14 @@
       "</div>";
   }
 
-  function renderPlugins() {
-    var list = state.plugins || [];
+  function renderList() {
+    var list = state.bundles || [];
     $loadedCount.textContent = list.length + " 个插件";
     if (!list.length) {
       $pluginList.innerHTML =
         '<div class="empty-card">' +
         '<div class="empty-icon">🧩</div>' +
-        "<h3>还没有加载 dsh 插件</h3>" +
+        "<h3>还没有安装 dsh 插件</h3>" +
         "<p>点击右上角「添加插件」，输入 npm 包名（如 dsh-browser-cdp、dsh-email-reader）或本地目录即可安全导入。</p>" +
         '<button id="btn-empty-add" class="btn btn-primary" type="button">＋ 添加第一个 dsh 插件</button>' +
         "</div>";
@@ -149,18 +193,94 @@
     }
 
     $pluginList.innerHTML = list
-      .map(function (p) {
-        var pid = String(p.plugin_id || "unknown");
-        var tools = Array.isArray(p.tools) ? p.tools : [];
-        var sha = String(p.sha256 || "").slice(0, 12) || "—";
-        var initial = pid.replace(/^@[^/]+\//, "").slice(0, 2).toUpperCase();
+      .map(function (b) {
+        var enabled = Boolean(b.enabled);
+        var runningCount = Number(b.running_count || 0);
+        var totalTools = Number(b.total_tools || 0);
+        var statusCls = runningCount > 0 ? "running" : "";
+        var statusTxt = runningCount > 0 ? "运行中 · " + totalTools + " 工具" : "已停用";
+        return (
+          '<div class="plugin-row">' +
+          '<div class="plugin-row-main" data-open-detail="' + esc(b.source_path) + '">' +
+          renderIconHtml(b) +
+          '<div class="plugin-info">' +
+          '<div class="plugin-name">' +
+          esc(b.name) +
+          ' <span class="pill pill-abi">v' + esc(b.version || "0.0.0") + "</span>" +
+          (b.trusted ? '<span class="pill pill-safe">SHA-256 已钉扎</span>' : "") +
+          "</div>" +
+          '<div class="plugin-desc">' + esc(b.description || b.source_path) + "</div>" +
+          "</div>" +
+          "</div>" +
+          '<div class="plugin-row-right">' +
+          '<span class="status-dot-label ' + statusCls + '"><span class="status-dot"></span>' + esc(statusTxt) + "</span>" +
+          '<label class="switch">' +
+          '<input type="checkbox" data-toggle-bundle="' + esc(b.source_path) + '"' + (enabled ? " checked" : "") + " />" +
+          '<span class="slider"></span>' +
+          "</label>" +
+          "</div>" +
+          "</div>"
+        );
+      })
+      .join("");
+
+    $pluginList.querySelectorAll("[data-open-detail]").forEach(function (el) {
+      el.addEventListener("click", function () {
+        openDetail(el.getAttribute("data-open-detail"));
+      });
+    });
+
+    $pluginList.querySelectorAll("[data-toggle-bundle]").forEach(function (inp) {
+      inp.addEventListener("change", async function () {
+        var sp = inp.getAttribute("data-toggle-bundle");
+        var want = inp.checked;
+        inp.disabled = true;
+        try {
+          if (want) {
+            await callRpc("trust", { path: sp });
+          }
+          await callRpc("toggle_bundle", { source_path: sp, enabled: want });
+          notify(want ? "已启用插件" : "已停用插件", "info");
+          await refreshAll();
+        } catch (err) {
+          inp.checked = !want;
+          notify(err.message, "error");
+        } finally {
+          inp.disabled = false;
+        }
+      });
+    });
+  }
+
+  function renderDetail() {
+    if (!state.selectedSourcePath) return;
+    var bundle = state.bundles.find(function (b) {
+      return b.source_path === state.selectedSourcePath;
+    });
+    if (!bundle) {
+      closeDetail();
+      return;
+    }
+
+    var comps = Array.isArray(bundle.components) ? bundle.components : [];
+    var runningCnt = comps.filter(function (c) {
+      return c.running;
+    }).length;
+
+    var compsHtml = comps
+      .map(function (c) {
+        var tools = Array.isArray(c.tools) ? c.tools : [];
+        var schema = c.config_schema || {};
+        var cfg = c.config || {};
+        var schemaKeys = Object.keys(schema);
+
         var toolsHtml = tools.length
-          ? '<div class="plugin-tools-wrap">' +
+          ? '<div class="component-tools">' +
             tools
               .map(function (t) {
                 return (
                   '<button class="tool-chip" data-plugin="' +
-                  esc(pid) +
+                  esc(c.plugin_id) +
                   '" data-tool="' +
                   esc(t.name) +
                   '" title="' +
@@ -173,40 +293,152 @@
               .join("") +
             "</div>"
           : "";
+
+        var configHtml = "";
+        if (schemaKeys.length) {
+          var fieldsHtml = schemaKeys
+            .map(function (key) {
+              var meta = schema[key] || {};
+              var val = cfg[key] !== undefined ? cfg[key] : meta.default !== undefined ? meta.default : "";
+              return (
+                '<div class="config-field">' +
+                "<label>" + esc(key) + ' <span class="muted small">(' + esc(meta.type || "string") + ")</span></label>" +
+                (meta.description ? '<div class="hint">' + esc(meta.description) + "</div>" : "") +
+                '<input class="text-input" data-cfg-key="' + esc(key) + '" data-cfg-type="' + esc(meta.type || "string") + '" value="' + esc(val) + '" />' +
+                "</div>"
+              );
+            })
+            .join("");
+          configHtml =
+            '<details class="config-details">' +
+            "<summary>组件配置（" + schemaKeys.length + " 项）</summary>" +
+            '<div class="config-form" data-cfg-form="' + esc(c.plugin_id) + '">' +
+            fieldsHtml +
+            '<div><button class="btn btn-secondary btn-sm" data-save-cfg="' + esc(c.plugin_id) + '" type="button">保存并重载</button></div>' +
+            "</div>" +
+            "</details>";
+        }
+
         return (
-          '<div class="plugin-row">' +
-          '<div class="plugin-row-top">' +
-          '<div class="plugin-identity">' +
-          '<div class="plugin-icon">' + esc(initial) + "</div>" +
+          '<div class="component-card">' +
+          '<div class="component-top">' +
           "<div>" +
-          '<div class="plugin-name">' +
-          esc(p.name || pid) +
-          ' <span class="pill pill-abi">' + tools.length + " 工具</span>" +
-          ' <span class="pill pill-safe mono">sha:' + esc(sha) + "</span>" +
+          '<div class="strong">' + esc(c.plugin_id) + "</div>" +
+          '<div class="muted small mono">' + esc(c.entry_path) + "</div>" +
           "</div>" +
-          '<div class="plugin-meta mono">' + esc(p.entry_path || "") + "</div>" +
+          '<div class="plugin-row-right">' +
+          '<span class="status-dot-label ' + (c.running ? "running" : "") + '"><span class="status-dot"></span>' + (c.running ? "运行中" : "已停用") + "</span>" +
+          '<label class="switch">' +
+          '<input type="checkbox" data-toggle-comp="' + esc(c.plugin_id) + '"' + (c.running ? " checked" : "") + " />" +
+          '<span class="slider"></span>' +
+          "</label>" +
           "</div>" +
-          "</div>" +
-          '<button class="btn btn-danger-ghost" data-unload="' + esc(pid) + '" type="button">卸载</button>' +
           "</div>" +
           toolsHtml +
+          configHtml +
           "</div>"
         );
       })
       .join("");
 
-    $pluginList.querySelectorAll("[data-unload]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        var pid = btn.getAttribute("data-unload");
-        unloadPlugin(pid);
+    $detailContent.innerHTML =
+      '<div class="detail-header">' +
+      renderIconHtml(bundle) +
+      "<div>" +
+      "<h1>" + esc(bundle.name) + "</h1>" +
+      '<div class="detail-badges">' +
+      '<span class="pill pill-abi">版本 ' + esc(bundle.version || "0.0.0") + "</span>" +
+      (bundle.trusted ? '<span class="pill pill-safe">SHA-256 已钉扎</span>' : '<span class="pill pill-warn">未钉扎</span>') +
+      '<span class="pill pill-abi">' + Number(bundle.total_tools || 0) + " 个工具</span>" +
+      "</div>" +
+      "</div>" +
+      "</div>" +
+      '<div class="readme-card">' + renderMarkdownSafe(bundle.readme_markdown || bundle.description) + "</div>" +
+      '<section class="section">' +
+      '<div class="section-head"><h2>包含的组件</h2><span class="muted small">共 ' + comps.length + " 个 · " + runningCnt + " 运行中</span></div>" +
+      compsHtml +
+      "</section>" +
+      '<section class="section">' +
+      '<div class="section-head"><h2>来源信息</h2></div>' +
+      '<div class="source-table">' +
+      '<div class="source-row"><span class="source-key">代码来源</span><span class="source-val mono">' + esc(bundle.package_spec || bundle.name) + "</span></div>" +
+      '<div class="source-row"><span class="source-key">当前版本</span><span class="source-val mono">' + esc(bundle.version || "0.0.0") + "</span></div>" +
+      '<div class="source-row"><span class="source-key">本地路径</span><span class="source-val mono">' + esc(bundle.source_path) + "</span></div>" +
+      '<div class="source-row"><span class="source-key">SHA-256</span><span class="source-val mono">' + esc(bundle.sha256 || "") + "</span></div>" +
+      "</div>" +
+      "</section>";
+
+    $detailContent.querySelectorAll("[data-toggle-comp]").forEach(function (inp) {
+      inp.addEventListener("change", async function () {
+        var pid = inp.getAttribute("data-toggle-comp");
+        var want = inp.checked;
+        inp.disabled = true;
+        try {
+          await callRpc("toggle_component", {
+            source_path: bundle.source_path,
+            plugin_id: pid,
+            enabled: want,
+          });
+          await refreshAll();
+        } catch (err) {
+          inp.checked = !want;
+          notify(err.message, "error");
+        } finally {
+          inp.disabled = false;
+        }
       });
     });
 
-    $pluginList.querySelectorAll(".tool-chip").forEach(function (chip) {
+    $detailContent.querySelectorAll("[data-save-cfg]").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        var pid = btn.getAttribute("data-save-cfg");
+        var form = $detailContent.querySelector('[data-cfg-form="' + CSS.escape(pid) + '"]');
+        var nextCfg = {};
+        if (form) {
+          form.querySelectorAll("[data-cfg-key]").forEach(function (inp) {
+            var k = inp.getAttribute("data-cfg-key");
+            var typ = inp.getAttribute("data-cfg-type");
+            var raw = inp.value;
+            if (typ === "boolean") nextCfg[k] = raw === "true" || raw === "1";
+            else if (typ === "number" || typ === "natural") nextCfg[k] = Number(raw);
+            else nextCfg[k] = raw;
+          });
+        }
+        btn.disabled = true;
+        try {
+          await callRpc("update_config", {
+            source_path: bundle.source_path,
+            plugin_id: pid,
+            config: nextCfg,
+          });
+          notify("配置已保存并重载 " + pid, "success");
+          await refreshAll();
+        } catch (err) {
+          notify(err.message, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    $detailContent.querySelectorAll(".tool-chip").forEach(function (chip) {
       chip.addEventListener("click", function () {
         openToolRunner(chip.getAttribute("data-plugin"), chip.getAttribute("data-tool"));
       });
     });
+  }
+
+  function openDetail(sourcePath) {
+    state.selectedSourcePath = sourcePath;
+    $listView.classList.add("hidden");
+    $detailView.classList.remove("hidden");
+    renderDetail();
+  }
+
+  function closeDetail() {
+    state.selectedSourcePath = null;
+    $detailView.classList.add("hidden");
+    $listView.classList.remove("hidden");
   }
 
   function openToolRunner(pluginId, toolName) {
@@ -217,35 +449,33 @@
     $runnerOutput.classList.add("hidden");
     $runnerOutput.textContent = "";
     $runnerSection.classList.remove("hidden");
+    $runnerSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   async function refreshAll() {
     try {
-      var results = await Promise.all([callRpc("status", {}), callRpc("list", {})]);
+      var results = await Promise.all([callRpc("status", {}), callRpc("registry", {})]);
       state.status = results[0];
-      state.plugins = (results[1] && results[1].plugins) || [];
+      state.bundles = (results[1] && results[1].bundles) || [];
       renderEnv();
-      renderPlugins();
+      renderList();
+      if (state.selectedSourcePath) renderDetail();
     } catch (err) {
       $envBanner.innerHTML = '<div class="error-box">' + esc(err.message) + "</div>";
     }
   }
 
-  async function unloadPlugin(pid) {
-    try {
-      await callRpc("unload", { plugin_id: pid });
-      notify("已卸载 " + pid, "info");
-      await refreshAll();
-    } catch (err) {
-      notify(err.message, "error");
-    }
-  }
-
+  // Modal helpers
   function openModal() {
+    state.pendingInstallPath = "";
+    $modalTitle.textContent = "添加 dsh 插件";
+    $modalSub.classList.remove("hidden");
+    $stepInput.classList.remove("hidden");
+    $footInput.classList.remove("hidden");
+    $stepDone.classList.add("hidden");
+    $footDone.classList.add("hidden");
     $modalError.classList.add("hidden");
-    $modalAudit.classList.add("hidden");
-    $btnModalTrustLoad.classList.add("hidden");
-    state.pendingPath = "";
+    $modalDoneError.classList.add("hidden");
     $modal.classList.remove("hidden");
     $inputSpec.focus();
   }
@@ -258,49 +488,61 @@
     $btnModalInstall.disabled = busy;
     $btnModalAudit.disabled = busy;
     $btnModalTheme.disabled = busy;
-    $btnModalTrustLoad.disabled = busy;
+    $btnModalTrustEnable.disabled = busy;
     $btnModalInstall.textContent = busy && label ? label : "安装并审计";
   }
 
-  function showModalError(msg) {
-    $modalError.textContent = msg;
-    $modalError.classList.remove("hidden");
-  }
+  function showModalDoneStep(info) {
+    state.pendingInstallPath = info.path;
+    $modalTitle.textContent = "";
+    $modalSub.classList.add("hidden");
+    $stepInput.classList.add("hidden");
+    $footInput.classList.add("hidden");
+    $stepDone.classList.remove("hidden");
+    $footDone.classList.remove("hidden");
+    $modalDoneError.classList.add("hidden");
 
-  function showAuditResult(path, report) {
-    state.pendingPath = path;
-    var findings = (report && report.findings) || [];
-    var html =
-      "<div><strong>静态安全审计完成</strong></div>" +
-      '<div class="mono small muted" style="margin-top:4px">SHA-256: ' +
-      esc(report.sha256 || "") +
-      "</div>" +
-      '<div class="small" style="margin-top:4px">入口数：' +
-      esc(report.entries_count) +
-      " · 风险提示：" +
-      findings.length +
-      " 条</div>";
+    $summaryCard.innerHTML =
+      '<div class="pkg-title">' + esc(info.name) + "</div>" +
+      (info.description ? '<div class="pkg-desc">' + esc(info.description.slice(0, 220)) + "</div>" : "") +
+      '<div class="muted small">版本 ' + esc(info.version || "0.0.0") + " · SHA-256 " + esc((info.sha256 || "").slice(0, 14)) + "…</div>";
+
+    var findings = info.findings || [];
     if (findings.length) {
-      html +=
+      $auditBox.innerHTML =
+        "<strong>静态安全审计提示（" + findings.length + " 条）</strong>" +
         "<ul>" +
-        findings
-          .slice(0, 8)
-          .map(function (f) {
-            return "<li>" + esc(f) + "</li>";
-          })
-          .join("") +
+        findings.slice(0, 6).map(function (f) { return "<li>" + esc(f) + "</li>"; }).join("") +
         "</ul>";
+      $auditBox.classList.remove("hidden");
+    } else {
+      $auditBox.classList.add("hidden");
     }
-    $modalAudit.innerHTML = html;
-    $modalAudit.classList.remove("hidden");
-    $btnModalTrustLoad.classList.remove("hidden");
+
+    $detailsBody.innerHTML =
+      "<div>安装位置：<span class='mono'>" + esc(info.path) + "</span></div>" +
+      (info.installCmd ? '<div class="cmd-box">$ ' + esc(info.installCmd) + "</div>" : "");
   }
 
+  // Event bindings
   document.getElementById("btn-refresh").addEventListener("click", refreshAll);
   document.getElementById("btn-open-add").addEventListener("click", openModal);
   document.getElementById("btn-close-modal").addEventListener("click", closeModal);
+  document.getElementById("btn-back-list").addEventListener("click", closeDetail);
   document.getElementById("btn-close-runner").addEventListener("click", function () {
     $runnerSection.classList.add("hidden");
+  });
+
+  document.getElementById("btn-detail-remove").addEventListener("click", async function () {
+    if (!state.selectedSourcePath) return;
+    try {
+      await callRpc("remove", { source_path: state.selectedSourcePath });
+      notify("已彻底卸载该 dsh 插件", "info");
+      closeDetail();
+      await refreshAll();
+    } catch (err) {
+      notify(err.message, "error");
+    }
   });
 
   $modal.addEventListener("click", function (e) {
@@ -316,7 +558,11 @@
 
   $btnModalInstall.addEventListener("click", async function () {
     var spec = $inputSpec.value.trim();
-    if (!spec) return showModalError("请先输入 npm 包名或本地 .tgz 路径");
+    if (!spec) {
+      $modalError.textContent = "请先输入 npm 包名或本地 .tgz 路径";
+      $modalError.classList.remove("hidden");
+      return;
+    }
     $modalError.classList.add("hidden");
     setModalBusy(true, "安装中 (--ignore-scripts)…");
     try {
@@ -325,10 +571,21 @@
         { package_spec: spec, registry: $selectRegistry.value },
         120000
       );
-      showAuditResult(res.package_path, res.audit);
-      notify("已安全安装 " + spec + "，请确认审计结果后点击加载", "success");
+      var rec = res.record || {};
+      var audit = res.audit || {};
+      showModalDoneStep({
+        path: res.package_path,
+        name: rec.name || spec,
+        version: rec.version || "0.0.0",
+        description: rec.description || "",
+        sha256: audit.sha256 || "",
+        findings: audit.findings || [],
+        installCmd: res.install_cmd || "",
+      });
+      await refreshAll();
     } catch (err) {
-      showModalError(err.message);
+      $modalError.textContent = err.message;
+      $modalError.classList.remove("hidden");
     } finally {
       setModalBusy(false);
     }
@@ -336,59 +593,78 @@
 
   $btnModalAudit.addEventListener("click", async function () {
     var spec = $inputSpec.value.trim();
-    if (!spec) return showModalError("请先输入本地 dsh 插件目录或文件路径");
+    if (!spec) {
+      $modalError.textContent = "请先输入本地 dsh 插件目录或文件路径";
+      $modalError.classList.remove("hidden");
+      return;
+    }
     $modalError.classList.add("hidden");
     setModalBusy(true);
     try {
       var res = await callRpc("audit", { path: spec });
-      showAuditResult(spec, res.report);
+      var rep = res.report || {};
+      showModalDoneStep({
+        path: rep.source_path || spec,
+        name: spec,
+        version: "local",
+        description: "本地插件目录静态审计完成",
+        sha256: rep.sha256 || "",
+        findings: rep.findings || [],
+        installCmd: "",
+      });
     } catch (err) {
-      showModalError(err.message);
+      $modalError.textContent = err.message;
+      $modalError.classList.remove("hidden");
     } finally {
       setModalBusy(false);
     }
   });
 
-  $btnModalTrustLoad.addEventListener("click", async function () {
-    var target = state.pendingPath || $inputSpec.value.trim();
+  $btnModalTrustEnable.addEventListener("click", async function () {
+    var target = state.pendingInstallPath;
     if (!target) return;
-    $modalError.classList.add("hidden");
-    setModalBusy(true);
+    $modalDoneError.classList.add("hidden");
+    $btnModalTrustEnable.disabled = true;
+    $btnModalTrustEnable.textContent = "正在启用…";
     try {
       await callRpc("trust", { path: target });
-      var loaded = await callRpc("load", { path: target });
-      var ids = ((loaded && loaded.loaded) || []).map(function (x) {
-        return x.plugin_id;
-      });
-      notify("已信任并加载：" + ids.join(", "), "success");
+      await callRpc("load", { path: target });
+      notify("已信任 SHA-256 并启用插件", "success");
       closeModal();
       await refreshAll();
+      openDetail(target);
     } catch (err) {
-      showModalError(err.message);
+      $modalDoneError.textContent = err.message;
+      $modalDoneError.classList.remove("hidden");
     } finally {
-      setModalBusy(false);
+      $btnModalTrustEnable.disabled = false;
+      $btnModalTrustEnable.textContent = "信任 SHA-256 并立即启用";
     }
   });
 
   $btnModalTheme.addEventListener("click", async function () {
     var spec = $inputSpec.value.trim();
-    if (!spec) return showModalError("请先输入本地 dsh 主题目录路径");
+    if (!spec) {
+      $modalError.textContent = "请先输入本地 dsh 主题目录路径";
+      $modalError.classList.remove("hidden");
+      return;
+    }
     $modalError.classList.add("hidden");
     setModalBusy(true);
     try {
       var res = await callRpc("import_theme", { path: spec });
       var themes = (res && res.themes) || [];
-      $modalAudit.innerHTML =
-        "<div><strong>零 JS 主题转换成功（共 " +
-        themes.length +
-        " 套）</strong></div>" +
-        '<pre class="code-output">' +
-        esc(JSON.stringify(themes, null, 2)) +
-        "</pre>";
-      $modalAudit.classList.remove("hidden");
       notify("已零 JS 提取 " + themes.length + " 套 Tobi 纯数据主题", "success");
+      $runnerToolName.textContent = "零 JS 主题导入结果";
+      $runnerPluginId.textContent = spec;
+      $runnerArgs.value = "{}";
+      $runnerOutput.textContent = JSON.stringify(themes, null, 2);
+      $runnerOutput.classList.remove("hidden");
+      $runnerSection.classList.remove("hidden");
+      closeModal();
     } catch (err) {
-      showModalError(err.message);
+      $modalError.textContent = err.message;
+      $modalError.classList.remove("hidden");
     } finally {
       setModalBusy(false);
     }

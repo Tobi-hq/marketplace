@@ -384,3 +384,39 @@ def test_static_zero_js_theme_import() -> None:
         assert by_mode["dark"].tokens["--primary"] == "#a855f7"
         assert by_mode["light"].tokens["--on-surface"] == "#222031"
         assert by_mode["light"].tokens["--surface-container"] == "#f6f6fa"
+
+
+def test_persistent_registry_metadata_and_toggle() -> None:
+    async def _run() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bundles_dir = root / "store"
+            bundle = _write_sample_dsh_bundle(root)
+            (bundle / "README.md").write_text(
+                "# Sample Stats\nCounts words safely.", encoding="utf-8"
+            )
+            (bundle / "icon.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>',
+                encoding="utf-8",
+            )
+
+            mgr = DshBridgeManager(bundles_dir=bundles_dir)
+            mgr.trust_source(bundle)
+            state_before = await mgr.get_registry_state()
+            assert len(state_before) == 1
+            rec = state_before[0]
+            assert rec["name"] == "dsh-sample-stats"
+            assert rec["trusted"] is True
+            assert rec["icon_data_url"].startswith("data:image/svg+xml;base64,")
+            assert "Counts words safely" in rec["readme_markdown"]
+
+            # Simulate restart by creating a fresh manager pointing at the same store.
+            mgr2 = DshBridgeManager(bundles_dir=bundles_dir)
+            assert str(bundle.resolve()) in mgr2.trusted_pins
+            removed = await mgr2.remove_bundle(str(bundle))
+            assert removed["removed"] is True
+            assert await mgr2.get_registry_state() == []
+            # External user folder outside bundles_dir must NOT be deleted on remove.
+            assert bundle.is_dir()
+
+    asyncio.run(_run())

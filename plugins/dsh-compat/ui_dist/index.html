@@ -8,39 +8,78 @@
   </head>
   <body>
     <div id="app" class="shell">
-      <header class="page-header">
-        <div class="header-copy">
-          <div class="title-row">
-            <h1>dsh 插件桥接</h1>
-            <span class="pill pill-abi">ABI v1</span>
-            <span class="pill pill-safe">沙箱隔离</span>
+      <!-- LIST VIEW -->
+      <div id="list-view">
+        <header class="page-header">
+          <div class="header-copy">
+            <div class="title-row">
+              <h1>dsh 插件桥接</h1>
+              <span class="pill pill-abi">ABI v1</span>
+              <span class="pill pill-safe">沙箱隔离</span>
+            </div>
+            <p class="subtitle">
+              在独立 Node.js 子进程中安全安装、审计并运行 DeepSeek Harness (dsh) 插件，宿主机密钥默认清洗。
+            </p>
           </div>
-          <p class="subtitle">
-            在独立 Node.js 子进程中安全安装、审计并运行 DeepSeek Harness (dsh) 插件，宿主机密钥默认清洗。
-          </p>
-        </div>
-        <div class="header-actions">
-          <button id="btn-refresh" class="btn btn-secondary" type="button">
-            <span class="btn-icon">↻</span>
-            <span>刷新</span>
-          </button>
-          <button id="btn-open-add" class="btn btn-primary" type="button">
-            <span class="btn-icon">＋</span>
-            <span>添加插件</span>
-          </button>
-        </div>
-      </header>
+          <div class="header-actions">
+            <button id="btn-refresh" class="btn btn-secondary" type="button">
+              <span>↻</span>
+              <span>刷新</span>
+            </button>
+            <button id="btn-open-add" class="btn btn-primary" type="button">
+              <span>＋</span>
+              <span>添加插件</span>
+            </button>
+          </div>
+        </header>
 
-      <section id="env-banner" class="env-strip"></section>
+        <section id="env-banner" class="env-strip"></section>
 
-      <section class="section">
-        <div class="section-head">
-          <h2>已加载的 dsh 插件</h2>
-          <span id="loaded-count" class="muted-count">0 个插件</span>
+        <section class="section">
+          <div class="section-head">
+            <h2>已安装插件</h2>
+            <span id="loaded-count" class="muted-count">0 个插件</span>
+          </div>
+          <div id="plugin-list" class="plugin-list"></div>
+        </section>
+
+        <section class="section">
+          <details class="boundary-card">
+            <summary>安全边界与兼容范围说明</summary>
+            <div class="boundary-grid">
+              <div class="boundary-item ok">
+                <strong>工具与命令插件</strong>
+                <p>完整支持 <code>dsh.bundle</code> / <code>cordis.patch.yml</code> / <code>defineTool</code> / <code>@deepseek-ai/schemastery</code>，独立子进程隔离运行，冻结工具集保护 KV-Cache。</p>
+              </div>
+              <div class="boundary-item ok">
+                <strong>带 npm 依赖的插件</strong>
+                <p>通过 <code>--omit=dev --ignore-scripts</code> 装入隔离目录 <code>~/.tobi/dsh-bundles/</code>，禁用 <code>postinstall</code> 投毒脚本，不污染 Tobi Python 环境。</p>
+              </div>
+              <div class="boundary-item ok">
+                <strong>dsh 主题包（零 JS）</strong>
+                <p>支持纯静态提取 <code>tokens.json</code> / CSS 变量为 Tobi 纯数据主题 JSON，绝不向主窗口注入 <code>client.js</code>。</p>
+              </div>
+              <div class="boundary-item blocked">
+                <strong>刻意拦截的高危类型</strong>
+                <p>直接篡改宿主 DOM 的浮层脚本、以及另起独立 Electron 进程的桌宠（Double Electron）会被安全策略拦截。</p>
+              </div>
+            </div>
+          </details>
+        </section>
+      </div>
+
+      <!-- DETAIL VIEW -->
+      <div id="detail-view" class="hidden">
+        <div class="detail-topbar">
+          <button id="btn-back-list" class="btn btn-secondary btn-sm" type="button">← 返回插件列表</button>
+          <div class="detail-topbar-right">
+            <button id="btn-detail-remove" class="btn btn-danger-ghost" type="button">彻底卸载</button>
+          </div>
         </div>
-        <div id="plugin-list" class="plugin-list"></div>
-      </section>
+        <div id="detail-content"></div>
+      </div>
 
+      <!-- INLINE TOOL RUNNER -->
       <section id="tool-runner-section" class="section hidden">
         <div class="section-head">
           <h2>工具试运行</h2>
@@ -59,44 +98,21 @@
           <pre id="runner-output" class="code-output hidden"></pre>
         </div>
       </section>
-
-      <section class="section">
-        <details class="boundary-card">
-          <summary>安全边界与兼容范围说明</summary>
-          <div class="boundary-grid">
-            <div class="boundary-item ok">
-              <strong>工具与命令插件</strong>
-              <p>完整支持 <code>dsh.bundle</code> / <code>cordis.patch.yml</code> / <code>defineTool</code> / <code>@deepseek-ai/schemastery</code>，独立子进程隔离运行，冻结工具集保护 KV-Cache。</p>
-            </div>
-            <div class="boundary-item ok">
-              <strong>带 npm 依赖的插件</strong>
-              <p>通过 <code>--omit=dev --ignore-scripts</code> 装入隔离目录 <code>~/.tobi/dsh-bundles/</code>，禁用 <code>postinstall</code> 投毒脚本，不污染 Tobi Python 环境。</p>
-            </div>
-            <div class="boundary-item ok">
-              <strong>dsh 主题包（零 JS）</strong>
-              <p>支持纯静态提取 <code>tokens.json</code> / CSS 变量为 Tobi 纯数据主题 JSON，绝不向主窗口注入 <code>client.js</code>。</p>
-            </div>
-            <div class="boundary-item blocked">
-              <strong>刻意拦截的高危类型</strong>
-              <p>直接篡改宿主 DOM 的浮层脚本、以及另起独立 Electron 进程的桌宠（Double Electron）会被安全策略拦截。</p>
-            </div>
-          </div>
-        </details>
-      </section>
     </div>
 
-    <!-- Add / Install / Audit Modal -->
+    <!-- ADD / INSTALL MODAL -->
     <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
       <div class="modal-card">
         <div class="modal-head">
           <div>
-            <h3>添加 dsh 插件</h3>
-            <p class="modal-sub">输入 npm 包名、本地 <code>.tgz</code> 或本地插件/主题目录路径。</p>
+            <h3 id="modal-title">添加 dsh 插件</h3>
+            <p id="modal-sub" class="modal-sub">输入 npm 包名、本地 <code>.tgz</code> 或本地插件/主题目录路径。</p>
           </div>
           <button id="btn-close-modal" class="icon-close" type="button" aria-label="关闭">✕</button>
         </div>
 
-        <div class="modal-body">
+        <!-- Step 1: Input -->
+        <div id="modal-step-input" class="modal-body">
           <input
             id="input-spec"
             class="text-input"
@@ -124,30 +140,47 @@
           <div class="guide-box">
             <div class="guide-title">填入插件 npm 包名或本地路径</div>
             <p>
-              支持社区插件 README 中 <code>dsh plugin add</code> 后的包名（如 <code>dsh-xxx</code> 或 <code>@作者/插件名</code>），也支持已下载的本地目录。
+              支持社区插件 README 中 <code>dsh plugin add</code> 后的包名（如 <code>dsh-xxx</code> 或 <code>@作者/插件名</code>），也支持本地插件目录或主题目录。
             </p>
           </div>
 
           <div class="shield-box">
             <div class="shield-title">🛡️ Tobi 隔离沙箱保护已启用</div>
             <p>
-              安装强制启用 <code>--ignore-scripts</code> 阻止恶意安装脚本；运行时宿主机 <code>OPENAI_*</code> / <code>DEEPSEEK_*</code> / <code>GITHUB_TOKEN</code> 等密钥默认清洗；加载前须经静态安全审计与 SHA-256 信任钉扎。
+              安装强制启用 <code>--ignore-scripts</code> 阻止恶意安装脚本；运行时宿主机 <code>OPENAI_*</code> / <code>DEEPSEEK_*</code> / <code>GITHUB_TOKEN</code> 等密钥默认清洗；加载前须经静态审计与 SHA-256 信任钉扎。
             </p>
           </div>
 
-          <div id="modal-audit" class="audit-box hidden"></div>
           <div id="modal-error" class="error-box hidden"></div>
         </div>
 
-        <div class="modal-foot">
+        <!-- Step 2: Installed / Audited Confirmation -->
+        <div id="modal-step-done" class="modal-body hidden">
+          <div class="installed-hero">
+            <div class="check-circle">✓</div>
+            <div class="installed-title">已准备就绪</div>
+          </div>
+          <div id="installed-summary-card" class="summary-card"></div>
+          <div id="installed-audit-box" class="audit-box hidden"></div>
+          <details id="installed-details" class="install-details">
+            <summary>查看安装详情</summary>
+            <div id="installed-details-body" class="details-body"></div>
+          </details>
+          <div id="modal-done-error" class="error-box hidden"></div>
+        </div>
+
+        <div id="modal-foot-input" class="modal-foot">
           <div class="modal-foot-left">
-            <button id="btn-modal-audit" class="btn btn-secondary" type="button">仅静态审计</button>
+            <button id="btn-modal-audit" class="btn btn-secondary" type="button">本地审计</button>
             <button id="btn-modal-theme" class="btn btn-secondary" type="button">零 JS 导入主题</button>
           </div>
           <div class="modal-foot-right">
             <button id="btn-modal-install" class="btn btn-primary" type="button">安装并审计</button>
-            <button id="btn-modal-trust-load" class="btn btn-success hidden" type="button">信任 SHA-256 并加载</button>
           </div>
+        </div>
+
+        <div id="modal-foot-done" class="modal-foot modal-foot-full hidden">
+          <button id="btn-modal-trust-enable" class="btn btn-primary btn-block" type="button">信任 SHA-256 并立即启用</button>
         </div>
       </div>
     </div>

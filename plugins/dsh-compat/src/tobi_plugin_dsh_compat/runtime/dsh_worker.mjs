@@ -448,6 +448,21 @@ async function handleLoad(params) {
   pluginState.exportedName = String(resolved.name || pluginId);
   pluginState.inject = Array.isArray(resolved.inject) ? resolved.inject.map(String) : [];
 
+  const configSchema = {};
+  if (resolved.Config && typeof resolved.Config === "function" && resolved.Config.dict) {
+    for (const [k, sub] of Object.entries(resolved.Config.dict)) {
+      if (sub && typeof sub === "function") {
+        configSchema[k] = {
+          type: String(sub.type || "string"),
+          default: sub._hasDefault ? sub._default : undefined,
+          description: String((sub.meta && sub.meta.description) || ""),
+          volatile: Boolean(sub.meta && sub.meta.volatile),
+        };
+      }
+    }
+  }
+  pluginState.configSchema = configSchema;
+
   const effectiveConfig =
     typeof resolved.Config === "function" ? resolved.Config(config) : config;
   pluginState.config = effectiveConfig;
@@ -469,6 +484,8 @@ function summarizePlugin(p) {
     sha256: p.sha256,
     inject: p.inject,
     reload_required: p.reloadRequired,
+    config: p.config && typeof p.config === "object" ? p.config : {},
+    config_schema: p.configSchema || {},
     tools: Array.from(p.tools.values()).map((t) => ({
       name: t.name,
       description: t.description,

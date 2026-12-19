@@ -34,7 +34,7 @@ from .theme_import import import_dsh_theme
 app = PluginApp(
     plugin_id="tobi-official/dsh-compat",
     name="DeepSeek Harness (dsh) Sandboxed Bridge",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 manager = DshBridgeManager()
@@ -490,6 +490,78 @@ async def rpc_install(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]
         pinned_abi=cfg["pinned_abi"],
         node_executable=cfg["node_executable"],
         registry=str(params.get("registry") or ""),
+    )
+
+
+@app.rpc("registry")
+async def rpc_registry(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    del params
+    cfg = _extract_settings(ctx)
+    await manager.restore_enabled_bundles(
+        pinned_abi=cfg["pinned_abi"],
+        require_trust_pin=cfg["require_trust_pin"],
+        node_executable=cfg["node_executable"],
+        allowlisted_env_keys=cfg["allowlisted_env_keys"],
+        explicit_secret=cfg["explicit_secret"],
+        timeout=cfg["timeout"],
+    )
+    bundles = await manager.get_registry_state(timeout=cfg["timeout"])
+    return {"ok": True, "bundles": bundles}
+
+
+@app.rpc("toggle_bundle")
+async def rpc_toggle_bundle(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    cfg = _extract_settings(ctx)
+    return await manager.set_bundle_enabled(
+        str(params.get("source_path") or ""),
+        bool(params.get("enabled", False)),
+        pinned_abi=cfg["pinned_abi"],
+        require_trust_pin=cfg["require_trust_pin"],
+        node_executable=cfg["node_executable"],
+        allowlisted_env_keys=cfg["allowlisted_env_keys"],
+        explicit_secret=cfg["explicit_secret"],
+        timeout=cfg["timeout"],
+    )
+
+
+@app.rpc("toggle_component")
+async def rpc_toggle_component(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    cfg = _extract_settings(ctx)
+    return await manager.set_component_enabled(
+        str(params.get("source_path") or ""),
+        str(params.get("plugin_id") or ""),
+        bool(params.get("enabled", False)),
+        pinned_abi=cfg["pinned_abi"],
+        require_trust_pin=cfg["require_trust_pin"],
+        node_executable=cfg["node_executable"],
+        allowlisted_env_keys=cfg["allowlisted_env_keys"],
+        explicit_secret=cfg["explicit_secret"],
+        timeout=cfg["timeout"],
+    )
+
+
+@app.rpc("update_config")
+async def rpc_update_config(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    cfg = _extract_settings(ctx)
+    return await manager.update_component_config(
+        str(params.get("source_path") or ""),
+        str(params.get("plugin_id") or ""),
+        params.get("config") if isinstance(params.get("config"), dict) else {},
+        pinned_abi=cfg["pinned_abi"],
+        require_trust_pin=cfg["require_trust_pin"],
+        node_executable=cfg["node_executable"],
+        allowlisted_env_keys=cfg["allowlisted_env_keys"],
+        explicit_secret=cfg["explicit_secret"],
+        timeout=cfg["timeout"],
+    )
+
+
+@app.rpc("remove")
+async def rpc_remove(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    cfg = _extract_settings(ctx)
+    return await manager.remove_bundle(
+        str(params.get("source_path") or ""),
+        timeout=cfg["timeout"],
     )
 
 

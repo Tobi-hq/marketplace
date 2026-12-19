@@ -40,6 +40,7 @@ from tobi_plugin_sdk import (
 )
 
 from .manifest import DshAuditReport, DshBundleSpec, audit_dsh_source, resolve_dsh_source
+from .registry import DshBundleRegistry
 
 _WORKER_SCRIPT = Path(__file__).resolve().parent / "runtime" / "dsh_worker.mjs"
 
@@ -261,20 +262,31 @@ def translate_dsh_view_to_ui_node(view: dict[str, Any]) -> UiNode:
 
 
 class DshBridgeManager:
-    """Manages the isolated Node.js Cordis worker, trust pins, and loaded plugins."""
+    """Manages the isolated Node.js Cordis worker, persistent registry, and loaded plugins."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, bundles_dir: Path | None = None) -> None:
         self._proc: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
         self._req_id = 0
-        self._trusted_pins: dict[str, str] = {}  # resolved source_path -> sha256
+        self._bundles_dir = (bundles_dir or default_bundles_dir()).expanduser().resolve()
+        self._registry = DshBundleRegistry(self._bundles_dir)
+        self._trusted_pins: dict[str, str] = {
+            str(r["source_path"]): str(r["pinned_sha256"])
+            for r in self._registry.all_records()
+            if r.get("trusted") and r.get("pinned_sha256")
+        }
         self._loaded_specs: dict[str, DshBundleSpec] = {}  # plugin_id -> spec
         self._node_version: str | None = None
         self._node_path: str | None = None
+        self._restored_once = False
 
     @property
     def trusted_pins(self) -> dict[str, str]:
         return dict(self._trusted_pins)
+
+    @property
+    def registry(self) -> DshBundleRegistry:
+        return self._registry
 
     @property
     def is_running(self) -> bool:
@@ -284,6 +296,7 @@ class DshBridgeManager:
         """Compute and pin the SHA-256 digest of a dsh bundle or plugin module."""
         spec = resolve_dsh_source(source_path, pinned_abi=pinned_abi)
         self._trusted_pins[spec.source_path] = spec.sha256
+        self._registry.upsert(spec, trusted=True)
         return spec
 
     def audit_source(self, source_path: str | Path, *, pinned_abi: str = "1") -> DshAuditReport:
@@ -361,14 +374,26 @@ class DshBridgeManager:
             raise RuntimeError(f"npm install failed ({proc.returncode}): {err_txt[:600]}")
 
         installed_pkg = _extract_installed_pkg_dir(install_dir)
+        spec_obj = resolve_dsh_source(installed_pkg, pinned_abi=pinned_abi)
         report = self.audit_source(installed_pkg, pinned_abi=pinned_abi)
+        install_cmd = " ".join(cmd_args)
+        record = self._registry.upsert(
+            spec_obj,
+            package_spec=spec,
+            install_dir=str(install_dir),
+            install_cmd=install_cmd,
+            registry_url=reg or "https://registry.npmjs.org",
+            audit=report.model_dump(),
+        )
         return {
             "ok": True,
             "package_spec": spec,
             "install_dir": str(install_dir),
+            "install_cmd": install_cmd,
             "package_path": str(installed_pkg),
             "ignore_scripts": True,
             "audit": report.model_dump(),
+            "record": record,
         }
 
     async def ensure_worker(
@@ -505,13 +530,23 @@ class DshBridgeManager:
         )
 
         loaded: list[dict[str, Any]] = []
+        reg_record = self._registry.upsert(spec, enabled=True)
+        saved_comps = (
+            reg_record.get("components") if isinstance(reg_record.get("components"), dict) else {}
+        )
         for ent in spec.entries:
+            comp_state = saved_comps.get(ent.plugin_id) or {}
+            if comp_state and comp_state.get("enabled") is False:
+                continue
+            merged_cfg = dict(ent.config)
+            if isinstance(comp_state.get("config"), dict):
+                merged_cfg.update(comp_state["config"])
             summary = await self._rpc(
                 "load",
                 {
                     "plugin_id": ent.plugin_id,
                     "entry_path": ent.entry_path,
-                    "config": ent.config,
+                    "config": merged_cfg,
                     "sha256": spec.sha256,
                 },
                 timeout=timeout,
@@ -524,6 +559,190 @@ class DshBridgeManager:
             "bundle": spec.model_dump(),
             "loaded": loaded,
         }
+
+    async def restore_enabled_bundles(
+        self,
+        *,
+        pinned_abi: str = "1",
+        require_trust_pin: bool = True,
+        node_executable: str = "",
+        allowlisted_env_keys: tuple[str, ...] = (),
+        explicit_secret: str | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        """Auto-restore previously enabled trusted bundles once after a host restart."""
+        if self._restored_once:
+            return
+        self._restored_once = True
+        for rec in self._registry.all_records():
+            if not rec.get("enabled") or not rec.get("trusted"):
+                continue
+            src = str(rec.get("source_path") or "")
+            if not src or not Path(src).exists():
+                continue
+            try:
+                await self.load_bundle(
+                    src,
+                    pinned_abi=pinned_abi,
+                    require_trust_pin=require_trust_pin,
+                    node_executable=node_executable,
+                    allowlisted_env_keys=allowlisted_env_keys,
+                    explicit_secret=explicit_secret,
+                    timeout=timeout,
+                )
+            except Exception:
+                # Never fail status/list on a stale or tampered persisted bundle.
+                continue
+
+    async def get_registry_state(self, *, timeout: float = 15.0) -> list[dict[str, Any]]:
+        """Return persisted bundles merged with live worker runtime status per component."""
+        live_list = await self.list_plugins(timeout=timeout)
+        live_by_id = {str(p.get("plugin_id")): p for p in live_list}
+        out: list[dict[str, Any]] = []
+        for rec in self._registry.all_records():
+            comps_map = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+            components_out: list[dict[str, Any]] = []
+            running_count = 0
+            for pid, cdata in comps_map.items():
+                live = live_by_id.get(pid)
+                is_running = live is not None
+                if is_running:
+                    running_count += 1
+                components_out.append(
+                    {
+                        "plugin_id": pid,
+                        "entry_path": str(cdata.get("entry_path") or ""),
+                        "enabled": bool(cdata.get("enabled", True)),
+                        "running": is_running,
+                        "tools": live.get("tools", []) if live else [],
+                        "commands": live.get("commands", []) if live else [],
+                        "config": live.get("config", cdata.get("config", {}))
+                        if live
+                        else cdata.get("config", {}),
+                        "config_schema": live.get("config_schema", {}) if live else {},
+                    }
+                )
+            merged = dict(rec)
+            merged["components"] = components_out
+            merged["running_count"] = running_count
+            merged["total_tools"] = sum(len(c["tools"]) for c in components_out)
+            out.append(merged)
+        return out
+
+    async def set_bundle_enabled(
+        self,
+        source_path: str,
+        enabled: bool,
+        *,
+        pinned_abi: str = "1",
+        require_trust_pin: bool = True,
+        node_executable: str = "",
+        allowlisted_env_keys: tuple[str, ...] = (),
+        explicit_secret: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, Any]:
+        rec = self._registry.get(source_path)
+        if not rec:
+            raise FileNotFoundError(f"Bundle not found in registry: {source_path}")
+        if enabled:
+            return await self.load_bundle(
+                rec["source_path"],
+                pinned_abi=pinned_abi,
+                require_trust_pin=require_trust_pin,
+                node_executable=node_executable,
+                allowlisted_env_keys=allowlisted_env_keys,
+                explicit_secret=explicit_secret,
+                timeout=timeout,
+            )
+        comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+        for pid in list(comps.keys()):
+            await self.unload_plugin(pid, timeout=timeout)
+        self._registry.set_enabled(rec["source_path"], False)
+        return {"ok": True, "enabled": False, "source_path": rec["source_path"]}
+
+    async def set_component_enabled(
+        self,
+        source_path: str,
+        plugin_id: str,
+        enabled: bool,
+        *,
+        pinned_abi: str = "1",
+        require_trust_pin: bool = True,
+        node_executable: str = "",
+        allowlisted_env_keys: tuple[str, ...] = (),
+        explicit_secret: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, Any]:
+        rec = self._registry.set_component(source_path, plugin_id, enabled=enabled)
+        if not rec:
+            raise FileNotFoundError(f"Component '{plugin_id}' not found in {source_path}")
+        if not enabled:
+            await self.unload_plugin(plugin_id, timeout=timeout)
+            return {"ok": True, "plugin_id": plugin_id, "enabled": False}
+        spec = resolve_dsh_source(rec["source_path"], pinned_abi=pinned_abi)
+        if require_trust_pin and self._trusted_pins.get(spec.source_path) != spec.sha256:
+            raise PermissionError("Bundle SHA-256 is not trusted or changed; trust it first.")
+        await self.ensure_worker(
+            node_executable=node_executable,
+            allowlisted_env_keys=allowlisted_env_keys,
+            explicit_secret=explicit_secret,
+            timeout=timeout,
+        )
+        comp = (rec.get("components") or {}).get(plugin_id) or {}
+        summary = await self._rpc(
+            "load",
+            {
+                "plugin_id": plugin_id,
+                "entry_path": str(comp.get("entry_path") or ""),
+                "config": comp.get("config") or {},
+                "sha256": spec.sha256,
+            },
+            timeout=timeout,
+        )
+        self._loaded_specs[plugin_id] = spec
+        self._registry.set_enabled(rec["source_path"], True)
+        return {"ok": True, "plugin_id": plugin_id, "enabled": True, "summary": summary}
+
+    async def update_component_config(
+        self,
+        source_path: str,
+        plugin_id: str,
+        config: dict[str, Any],
+        *,
+        pinned_abi: str = "1",
+        require_trust_pin: bool = True,
+        node_executable: str = "",
+        allowlisted_env_keys: tuple[str, ...] = (),
+        explicit_secret: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, Any]:
+        rec = self._registry.set_component(source_path, plugin_id, config=config)
+        if not rec:
+            raise FileNotFoundError(f"Component '{plugin_id}' not found in {source_path}")
+        comp = (rec.get("components") or {}).get(plugin_id) or {}
+        if rec.get("enabled") and comp.get("enabled", True):
+            return await self.set_component_enabled(
+                source_path,
+                plugin_id,
+                True,
+                pinned_abi=pinned_abi,
+                require_trust_pin=require_trust_pin,
+                node_executable=node_executable,
+                allowlisted_env_keys=allowlisted_env_keys,
+                explicit_secret=explicit_secret,
+                timeout=timeout,
+            )
+        return {"ok": True, "plugin_id": plugin_id, "config": config}
+
+    async def remove_bundle(self, source_path: str, *, timeout: float = 15.0) -> dict[str, Any]:
+        rec = self._registry.get(source_path)
+        if rec:
+            comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+            for pid in list(comps.keys()):
+                await self.unload_plugin(pid, timeout=timeout)
+            self._trusted_pins.pop(rec["source_path"], None)
+        removed = self._registry.remove(source_path)
+        return {"ok": True, "removed": removed, "source_path": source_path}
 
     async def unload_plugin(self, plugin_id: str, *, timeout: float = 15.0) -> dict[str, Any]:
         if not self.is_running:
