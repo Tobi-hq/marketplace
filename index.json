@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-19T07:06:35Z",
+  "updated_at": "2026-12-19T07:09:39Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
