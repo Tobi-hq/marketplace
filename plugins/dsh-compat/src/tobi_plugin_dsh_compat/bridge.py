@@ -870,10 +870,9 @@ class DshBridgeManager:
         candidates: list[Path] = [Path(__file__).resolve().parents[2] / "ui_dist"]
         plugins_root = Path.home() / ".tobi" / "plugins"
         if plugins_root.is_dir():
-            for p in plugins_root.glob("*dsh-compat*/ui_dist"):
-                candidates.append(p)
-            for p in plugins_root.glob("tobi-official/dsh-compat/ui_dist"):
-                candidates.append(p)
+            for p in sorted(plugins_root.rglob("ui_dist"), reverse=True):
+                if p.is_dir() and "dsh-compat" in str(p):
+                    candidates.append(p)
         for ui_dist in candidates:
             if ui_dist.is_dir():
                 staged = ui_dist / "staged"
