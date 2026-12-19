@@ -15,16 +15,25 @@
     getSnapshot: function () { return { value: {}, writable: false }; },
   };
 
-  function mountOverlaySlotComponent(Comp, disposers) {
+  function mountOverlaySlotComponent(Comp, disposers, meta) {
     if (typeof Comp !== "function") return function () {};
     var host = document.createElement("div");
     host.setAttribute("data-dsh-slot", "shell.overlay");
     document.body.appendChild(host);
+    var injectedProps = { scope: defaultScope };
+    if (meta && typeof meta.inject === "function") {
+      try {
+        var extra = meta.inject();
+        if (extra && typeof extra === "object") {
+          Object.keys(extra).forEach(function (k) { injectedProps[k] = extra[k]; });
+        }
+      } catch (_) {}
+    }
     try {
       if (window.preact && typeof window.preact.render === "function") {
-        window.preact.render(rt.reactImpl.createElement(Comp, { scope: defaultScope }), host);
+        window.preact.render(rt.reactImpl.createElement(Comp, injectedProps), host);
       } else {
-        Comp({ scope: defaultScope });
+        Comp(injectedProps);
       }
     } catch (err) {
       if (typeof console !== "undefined" && console.warn) {
@@ -70,7 +79,7 @@
         var ctx = rt.createVirtualClientContext(disposers, {
           onRegisterSlot: function (meta, Comp, disp) {
             if (meta && meta.name === "shell.overlay" && typeof Comp === "function") {
-              return mountOverlaySlotComponent(Comp, disp);
+              return mountOverlaySlotComponent(Comp, disp, meta);
             }
             return function () {};
           },

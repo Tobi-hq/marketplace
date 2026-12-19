@@ -680,6 +680,7 @@
     // Tobi's dsh Bridge console natively renders declarative config forms; advertise configForms
     // so plugins don't mount deprecated Gen-1 floating settings gears that crash/lock the overlay.
     services.configForms = {
+      get: function () { return undefined; },
       register: function () { return function () {}; },
       has: function () { return true; },
     };
