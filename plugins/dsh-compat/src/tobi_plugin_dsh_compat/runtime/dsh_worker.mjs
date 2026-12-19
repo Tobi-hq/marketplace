@@ -395,6 +395,8 @@ function createCordisContext(pluginState) {
     },
   };
 
+  const providedServices = new Map();
+
   const ctx = {
     config: pluginState.config,
     tools: toolsService,
@@ -407,6 +409,17 @@ function createCordisContext(pluginState) {
       warn: (...a) => writeErr(`[${pluginState.id}:warn]`, ...a),
       error: (...a) => writeErr(`[${pluginState.id}:error]`, ...a),
       debug: (...a) => writeErr(`[${pluginState.id}:debug]`, ...a),
+    },
+    provide(name, value) {
+      if (typeof name === "string" && name) {
+        providedServices.set(name, value);
+        ctx[name] = value;
+        return addDisposer(() => {
+          providedServices.delete(name);
+          if (ctx[name] === value) delete ctx[name];
+        });
+      }
+      return () => {};
     },
     command(name, description = "") {
       const cmdRecord = {
@@ -435,12 +448,50 @@ function createCordisContext(pluginState) {
       listeners.get(event).add(listener);
       return addDisposer(() => listeners.get(event)?.delete(listener));
     },
+    once(event, listener) {
+      const wrapped = (...args) => {
+        listeners.get(event)?.delete(wrapped);
+        return listener(...args);
+      };
+      return ctx.on(event, wrapped);
+    },
     emit(event, ...args) {
       const set = listeners.get(event);
       if (!set) return;
       for (const fn of set) {
         fn(...args);
       }
+    },
+    async parallel(event, ...args) {
+      const set = listeners.get(event);
+      if (!set) return;
+      await Promise.all([...set].map((fn) => fn(...args)));
+    },
+    async serial(event, ...args) {
+      const set = listeners.get(event);
+      if (!set) return;
+      for (const fn of set) {
+        await fn(...args);
+      }
+    },
+    bail(event, ...args) {
+      const set = listeners.get(event);
+      if (!set) return undefined;
+      for (const fn of set) {
+        const res = fn(...args);
+        if (res !== undefined) return res;
+      }
+      return undefined;
+    },
+    async waterfall(event, value, ...args) {
+      let acc = value;
+      const set = listeners.get(event);
+      if (!set) return acc;
+      for (const fn of set) {
+        const res = await fn(acc, ...args);
+        if (res !== undefined) acc = res;
+      }
+      return acc;
     },
     effect(fn) {
       if (typeof fn === "function") {
@@ -452,12 +503,21 @@ function createCordisContext(pluginState) {
       }
       return () => {};
     },
+    setTimeout(fn, delay) {
+      const id = setTimeout(fn, delay);
+      return addDisposer(() => clearTimeout(id));
+    },
+    setInterval(fn, delay) {
+      const id = setInterval(fn, delay);
+      return addDisposer(() => clearInterval(id));
+    },
     get(serviceName) {
       if (serviceName === "tools") return toolsService;
       if (serviceName === "commands") return commandsService;
       if (serviceName === "ui") return uiService;
       if (serviceName === "webServer") return webServerService;
       if (serviceName === "connection") return connectionService;
+      if (providedServices.has(serviceName)) return providedServices.get(serviceName);
       return undefined;
     },
     inject(deps, callback) {
