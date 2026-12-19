@@ -559,7 +559,9 @@
       renderEnv();
       renderList();
       if (state.selectedSourcePath) renderDetail();
-      var stillRestoring = state.bundles.some(function (b) { return b.enabled && !b.loaded; });
+      var stillRestoring = state.bundles.some(function (b) {
+        return b.enabled && !(Number(b.running_count || 0) > 0);
+      });
       if (restorePollTimer) {
         clearTimeout(restorePollTimer);
         restorePollTimer = null;

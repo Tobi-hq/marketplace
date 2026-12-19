@@ -427,29 +427,46 @@ class DshBridgeManager:
             self._proc.stdin.write((payload + "\n").encode("utf-8"))
             await self._proc.stdin.drain()
 
-            raw_line = await asyncio.wait_for(self._proc.stdout.readline(), timeout=timeout)
-            if not raw_line:
-                stderr_hint = ""
-                if self._proc.stderr is not None:
-                    try:
-                        err_bytes = await asyncio.wait_for(
-                            self._proc.stderr.read(2048), timeout=0.5
-                        )
-                        stderr_hint = err_bytes.decode("utf-8", errors="ignore").strip()
-                    except TimeoutError:
-                        pass
-                raise RuntimeError(
-                    f"dsh bridge worker closed stdout during '{method}'"
-                    + (f": {stderr_hint}" if stderr_hint else "")
-                )
-
-            resp = json.loads(raw_line.decode("utf-8"))
-            if "error" in resp and resp["error"]:
-                err = resp["error"]
-                msg = err.get("message") if isinstance(err, dict) else str(err)
-                raise RuntimeError(f"dsh worker error ({method}): {msg}")
-            result = resp.get("result")
-            return result if isinstance(result, dict) else {"value": result}
+            deadline = time.monotonic() + timeout
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"dsh worker timed out waiting for '{method}' (id={req_id})")
+                raw_line = await asyncio.wait_for(self._proc.stdout.readline(), timeout=remaining)
+                if not raw_line:
+                    stderr_hint = ""
+                    if self._proc.stderr is not None:
+                        try:
+                            err_bytes = await asyncio.wait_for(
+                                self._proc.stderr.read(2048), timeout=0.5
+                            )
+                            stderr_hint = err_bytes.decode("utf-8", errors="ignore").strip()
+                        except TimeoutError:
+                            pass
+                    raise RuntimeError(
+                        f"dsh bridge worker closed stdout during '{method}'"
+                        + (f": {stderr_hint}" if stderr_hint else "")
+                    )
+                text_line = raw_line.decode("utf-8", errors="ignore").strip()
+                if not text_line:
+                    continue
+                try:
+                    resp = json.loads(text_line)
+                except json.JSONDecodeError:
+                    # Skip stray non-JSON stdout lines emitted by bridged plugins
+                    continue
+                if not isinstance(resp, dict):
+                    continue
+                resp_id = resp.get("id")
+                if resp_id != req_id:
+                    # Discard stale/delayed responses from earlier timed-out RPCs
+                    continue
+                if "error" in resp and resp["error"]:
+                    err = resp["error"]
+                    msg = err.get("message") if isinstance(err, dict) else str(err)
+                    raise RuntimeError(f"dsh worker error ({method}): {msg}")
+                result = resp.get("result")
+                return result if isinstance(result, dict) else {"value": result}
 
     async def load_bundle(
         self,
