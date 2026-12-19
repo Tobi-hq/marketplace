@@ -3,6 +3,8 @@
  * Zero host TCP ports are opened; requests arrive only over Tobi's authenticated RPC bridge.
  */
 
+import { Writable } from "node:stream";
+
 export async function dispatchVirtualHttpRequest(webServerRoutes, params) {
   const method = String(params.method || "GET").toUpperCase();
   const rawPath = String(params.path || "/");
@@ -90,63 +92,48 @@ export async function dispatchVirtualHttpRequest(webServerRoutes, params) {
     resolveDone();
   };
 
-  const res = {
-    get statusCode() {
-      return statusCode;
-    },
-    set statusCode(v) {
-      statusCode = Number(v) || 200;
-    },
-    headersSent: false,
-    writableEnded: false,
-    setHeader(k, v) {
-      respHeaders[String(k).toLowerCase()] = String(v);
-    },
-    getHeader(k) {
-      return respHeaders[String(k).toLowerCase()];
-    },
-    writeHead(code, hdrs) {
-      statusCode = Number(code) || 200;
-      if (hdrs && typeof hdrs === "object") {
-        for (const [k, v] of Object.entries(hdrs)) {
-          respHeaders[String(k).toLowerCase()] = String(v);
-        }
-      }
-      res.headersSent = true;
-      return res;
-    },
-    write(chunk) {
+  const res = new Writable({
+    write(chunk, _encoding, callback) {
       if (chunk != null) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf-8"));
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       }
-      return true;
+      callback();
     },
-    end(chunk) {
-      if (chunk != null) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf-8"));
-      }
-      res.writableEnded = true;
+    final(callback) {
+      callback();
       finish();
     },
-    on() {
-      return res;
+  });
+  Object.defineProperty(res, "statusCode", {
+    get() {
+      return statusCode;
     },
-    once() {
-      return res;
+    set(v) {
+      statusCode = Number(v) || 200;
     },
-    off() {
-      return res;
-    },
-    addListener() {
-      return res;
-    },
-    removeListener() {
-      return res;
-    },
-    emit() {
-      return false;
-    },
+    enumerable: true,
+    configurable: true,
+  });
+  res.headersSent = false;
+  res.setHeader = (k, v) => {
+    respHeaders[String(k).toLowerCase()] = String(v);
   };
+  res.getHeader = (k) => respHeaders[String(k).toLowerCase()];
+  res.removeHeader = (k) => {
+    delete respHeaders[String(k).toLowerCase()];
+  };
+  res.writeHead = (code, hdrs) => {
+    statusCode = Number(code) || 200;
+    if (hdrs && typeof hdrs === "object") {
+      for (const [k, v] of Object.entries(hdrs)) {
+        respHeaders[String(k).toLowerCase()] = String(v);
+      }
+    }
+    res.headersSent = true;
+    return res;
+  };
+  res.on("finish", finish);
+  res.on("close", finish);
 
   queueMicrotask(() => {
     if (bodyBuf.length > 0) {

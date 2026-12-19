@@ -10,6 +10,11 @@
   var mountedClients = {}; // source_path -> { sha256, disposers: [], scriptEl }
   var failedClients = {}; // source_path -> sha256
 
+  var defaultScope = {
+    subscribe: function () { return function () {}; },
+    getSnapshot: function () { return { value: {}, writable: false }; },
+  };
+
   function mountOverlaySlotComponent(Comp, disposers) {
     if (typeof Comp !== "function") return function () {};
     var host = document.createElement("div");
@@ -17,9 +22,9 @@
     document.body.appendChild(host);
     try {
       if (window.preact && typeof window.preact.render === "function") {
-        window.preact.render(rt.reactImpl.createElement(Comp, null), host);
+        window.preact.render(rt.reactImpl.createElement(Comp, { scope: defaultScope }), host);
       } else {
-        Comp({});
+        Comp({ scope: defaultScope });
       }
     } catch (err) {
       if (typeof console !== "undefined" && console.warn) {

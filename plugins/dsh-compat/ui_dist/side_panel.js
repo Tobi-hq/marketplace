@@ -45,7 +45,11 @@
     $body.appendChild(mountEl);
     try {
       if (window.preact && typeof window.preact.render === "function") {
-        window.preact.render(rt.reactImpl.createElement(current.Comp, null), mountEl);
+        var defaultScope = {
+          subscribe: function () { return function () {}; },
+          getSnapshot: function () { return { value: {}, writable: false }; },
+        };
+        window.preact.render(rt.reactImpl.createElement(current.Comp, { scope: defaultScope }), mountEl);
       }
     } catch (err) {
       mountEl.textContent = "侧栏组件渲染失败：" + (err && err.message ? err.message : String(err));
