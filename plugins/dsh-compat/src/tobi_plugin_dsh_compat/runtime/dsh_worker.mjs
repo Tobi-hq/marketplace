@@ -232,6 +232,15 @@ function createCordisContext(pluginState) {
     },
   };
 
+  const systemPromptService = {
+    section() {
+      return addDisposer(() => {});
+    },
+    register() {
+      return addDisposer(() => {});
+    },
+  };
+
   const providedServices = new Map();
 
   const ctx = {
@@ -244,6 +253,7 @@ function createCordisContext(pluginState) {
     agentDefaultModel: agentDefaultModelService,
     credentials: credentialsService,
     skills: skillsService,
+    systemPrompt: systemPromptService,
     logger: {
       info: (...a) => writeErr(`[${pluginState.id}]`, ...a),
       warn: (...a) => writeErr(`[${pluginState.id}:warn]`, ...a),
@@ -365,6 +375,7 @@ function createCordisContext(pluginState) {
       if (serviceName === "agentDefaultModel") return agentDefaultModelService;
       if (serviceName === "credentials") return credentialsService;
       if (serviceName === "skills") return skillsService;
+      if (serviceName === "systemPrompt") return systemPromptService;
       if (providedServices.has(serviceName)) return providedServices.get(serviceName);
       return undefined;
     },
@@ -385,6 +396,7 @@ function createCordisContext(pluginState) {
         "agentDefaultModel",
         "credentials",
         "skills",
+        "systemPrompt",
         ...providedServices.keys(),
       ]);
       const satisfied = reqList.every((d) => available.has(d));

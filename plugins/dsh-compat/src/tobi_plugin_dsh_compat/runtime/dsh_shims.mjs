@@ -80,21 +80,6 @@ function makeSchema(kind, extra = {}) {
   fn.meta = {};
   fn._hasDefault = false;
   fn._default = undefined;
-  fn.default = (v) => { fn._hasDefault = true; fn._default = v; fn.meta.default = v; return fn; };
-  fn.description = (d) => { fn.meta.description = String(d || ""); return fn; };
-  fn.required = () => { fn.meta.required = true; return fn; };
-  fn.role = (r) => { fn.meta.role = r; return fn; };
-  fn.min = (v) => { fn.meta.min = v; return fn; };
-  fn.max = (v) => { fn.meta.max = v; return fn; };
-  fn.step = (v) => { fn.meta.step = v; return fn; };
-  fn.pattern = (p) => { fn.meta.pattern = String(p); return fn; };
-  fn.hidden = () => { fn.meta.hidden = true; return fn; };
-  fn.disabled = () => { fn.meta.disabled = true; return fn; };
-  fn.deprecated = () => { fn.meta.deprecated = true; return fn; };
-  fn.experimental = () => { fn.meta.experimental = true; return fn; };
-  fn.computed = () => fn;
-  fn.loose = () => proxy;
-  fn.strict = () => proxy;
   const proxy = new Proxy(fn, {
     get(target, prop, receiver) {
       if (prop in target || typeof prop === "symbol" || prop === "then" || prop === "toJSON") {
@@ -103,6 +88,23 @@ function makeSchema(kind, extra = {}) {
       return () => proxy;
     },
   });
+  fn.default = (v) => { fn._hasDefault = true; fn._default = v; fn.meta.default = v; return proxy; };
+  fn.description = (d) => { fn.meta.description = String(d || ""); return proxy; };
+  fn.required = () => { fn.meta.required = true; return proxy; };
+  fn.role = (r) => { fn.meta.role = r; return proxy; };
+  fn.min = (v) => { fn.meta.min = v; return proxy; };
+  fn.max = (v) => { fn.meta.max = v; return proxy; };
+  fn.step = (v) => { fn.meta.step = v; return proxy; };
+  fn.pattern = (p) => { fn.meta.pattern = String(p); return proxy; };
+  fn.hidden = () => { fn.meta.hidden = true; return proxy; };
+  fn.disabled = () => { fn.meta.disabled = true; return proxy; };
+  fn.deprecated = () => { fn.meta.deprecated = true; return proxy; };
+  fn.experimental = () => { fn.meta.experimental = true; return proxy; };
+  fn.computed = () => proxy;
+  fn.loose = () => proxy;
+  fn.strict = () => proxy;
+  fn.volatile = () => proxy;
+  fn.extra = () => proxy;
   return proxy;
 }
 
@@ -231,6 +233,45 @@ export function isSessionId(v) { return typeof v === "string" && v.length > 0; }
 export default { SessionId, isSessionId };
 `;
 
+const SETTINGS_SHIM_SOURCE = `
+export class SettingsConflictError extends Error {
+  constructor(message) {
+    super(String(message || "SettingsConflictError"));
+    this.name = "SettingsConflictError";
+  }
+}
+export function settingsNamespace(ns) {
+  return { namespace: String(ns || ""), get: () => undefined, set: () => {} };
+}
+export function installSettingsSection() {
+  return () => {};
+}
+export default { SettingsConflictError, settingsNamespace, installSettingsSection };
+`;
+
+const TYPERT_SHIM_SOURCE = `
+export class Remote {
+  constructor(spec) { this.spec = spec; }
+}
+export class TypertRemoteService {
+  constructor(ctx) { this.ctx = ctx; }
+  register() { return () => {}; }
+}
+export default { Remote, TypertRemoteService };
+`;
+
+const APP_BOOT_SHIM_SOURCE = `
+import os from "node:os";
+import path from "node:path";
+export const PROFILE_TEMPLATES = {};
+export function resolveProfileDir() {
+  return path.join(os.homedir(), ".tobi", "dsh-bundles", ".dsh-home", "profiles", "default");
+}
+export function readProfileManifest() { return { plugins: {} }; }
+export function loadOptionalPatches() { return []; }
+export default { PROFILE_TEMPLATES, resolveProfileDir, readProfileManifest, loadOptionalPatches };
+`;
+
 const VIRTUAL_SHIMS = {
   "@deepseek-ai/dsh-tools": { url: "dsh-shim://dsh-tools", source: DSH_TOOLS_SHIM_SOURCE },
   "@deepseek-ai/dsh-tools/pipeline": { url: "dsh-shim://dsh-tools-pipeline", source: TOOLS_PIPELINE_SHIM_SOURCE },
@@ -242,6 +283,9 @@ const VIRTUAL_SHIMS = {
   "@deepseek-ai/dsh-sandbox": { url: "dsh-shim://dsh-sandbox", source: SANDBOX_SHIM_SOURCE },
   "@deepseek-ai/dsh-skill": { url: "dsh-shim://dsh-skill", source: SKILL_SHIM_SOURCE },
   "@deepseek-ai/dsh-session": { url: "dsh-shim://dsh-session", source: SESSION_SHIM_SOURCE },
+  "@deepseek-ai/dsh-settings": { url: "dsh-shim://dsh-settings", source: SETTINGS_SHIM_SOURCE },
+  "@deepseek-ai/dsh-typert-protocol": { url: "dsh-shim://dsh-typert-protocol", source: TYPERT_SHIM_SOURCE },
+  "@deepseek-ai/dsh-app-boot": { url: "dsh-shim://dsh-app-boot", source: APP_BOOT_SHIM_SOURCE },
 };
 
 const VIRTUAL_SHIMS_BY_URL = Object.fromEntries(
