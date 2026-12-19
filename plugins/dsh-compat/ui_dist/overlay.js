@@ -151,31 +151,45 @@
 
   // 1b. Virtual navigator.sendBeacon() proxy -> routes through window.fetch() so
   //     lifecycle beacons like /page-visible work cleanly under CSP connect-src 'none'.
+  var virtualSendBeacon = function (url, data) {
+    var body = "";
+    if (typeof data === "string") {
+      body = data;
+    } else if (data && typeof Blob !== "undefined" && data instanceof Blob) {
+      data.text().then(function (txt) {
+        window.fetch(String(url), { method: "POST", body: txt }).catch(function () {});
+      }).catch(function () {});
+      return true;
+    } else if (data != null) {
+      try {
+        body = JSON.stringify(data);
+      } catch (_) {
+        body = String(data);
+      }
+    }
+    window.fetch(String(url), { method: "POST", body: body }).catch(function () {});
+    return true;
+  };
+  if (typeof Navigator !== "undefined" && Navigator.prototype) {
+    try {
+      Object.defineProperty(Navigator.prototype, "sendBeacon", {
+        value: virtualSendBeacon,
+        configurable: true,
+        writable: true,
+      });
+    } catch (_) {}
+  }
   if (typeof navigator !== "undefined") {
     try {
-      navigator.sendBeacon = function (url, data) {
-        var body = "";
-        if (typeof data === "string") {
-          body = data;
-        } else if (data && typeof Blob !== "undefined" && data instanceof Blob) {
-          data.text().then(function (txt) {
-            window.fetch(String(url), { method: "POST", body: txt }).catch(function () {});
-          }).catch(function () {});
-          return true;
-        } else if (data != null) {
-          try {
-            body = JSON.stringify(data);
-          } catch (_) {
-            body = String(data);
-          }
-        }
-        window.fetch(String(url), { method: "POST", body: body }).catch(function () {});
-        return true;
-      };
+      Object.defineProperty(navigator, "sendBeacon", {
+        value: virtualSendBeacon,
+        configurable: true,
+        writable: true,
+      });
     } catch (_) {}
   }
 
-  // 2. Non-crashing EventSource shim under CSP connect-src 'none'
+  // 2. Non-crashing EventSource & WebSocket shims under CSP connect-src 'none'
   window.EventSource = function VirtualEventSource(url) {
     this.url = url;
     this.readyState = 1;
@@ -188,6 +202,18 @@
       this.readyState = 2;
     };
   };
+  window.WebSocket = function VirtualWebSocket(url) {
+    this.url = url;
+    this.readyState = 3; // CLOSED
+    this.send = function () {};
+    this.close = function () {};
+    this.addEventListener = function () {};
+    this.removeEventListener = function () {};
+  };
+  window.WebSocket.CONNECTING = 0;
+  window.WebSocket.OPEN = 1;
+  window.WebSocket.CLOSING = 2;
+  window.WebSocket.CLOSED = 3;
 
   // 3. Minimal virtual require() + window.__ModuleLoader__ for dsh client.js bundles
   var reactStub = {
@@ -400,11 +426,11 @@
       }
     } catch (err) {
       failedClients[key] = entry.sha256;
-      postToHost({
-        type: "tobi:notify",
-        level: "warn",
-        message: "dsh overlay mount failed (" + entry.name + "): " + (err && err.message ? err.message : String(err)),
-      });
+      // Optional ./client bundles (e.g. DSH settings-page panels) may reference host-only
+      // services outside the overlay stage; log quietly instead of alarming the user.
+      if (typeof console !== "undefined" && console.warn) {
+        console.warn("[dsh-compat] optional client overlay skipped (" + entry.name + "):", err);
+      }
     }
   }
 
