@@ -341,15 +341,62 @@ function createCordisContext(pluginState) {
     inject(deps, callback) {
       const reqList = Array.isArray(deps)
         ? deps
-        : deps && typeof deps === "object"
-          ? Object.keys(deps)
-          : [];
-      const available = new Set(["tools", "commands", "ui", "webServer", "connection"]);
+        : typeof deps === "string"
+          ? [deps]
+          : deps && typeof deps === "object"
+            ? Object.keys(deps)
+            : [];
+      const available = new Set([
+        "tools",
+        "commands",
+        "ui",
+        "webServer",
+        "connection",
+        "agentDefaultModel",
+        "credentials",
+        ...providedServices.keys(),
+      ]);
       const satisfied = reqList.every((d) => available.has(d));
       if (satisfied && typeof callback === "function") {
         return callback(ctx);
       }
       return ctx;
+    },
+    plugin(sub, subConfig = {}) {
+      const cfg = subConfig && typeof subConfig === "object" ? subConfig : {};
+      let instance = null;
+      const dispose = () => {
+        if (instance && typeof instance.stop === "function") {
+          try { instance.stop(); } catch (_) {}
+        }
+        if (instance && typeof instance.dispose === "function") {
+          try { instance.dispose(); } catch (_) {}
+        }
+      };
+      if (typeof sub === "function") {
+        const isClass =
+          /^class\s/.test(Function.prototype.toString.call(sub)) ||
+          (sub.prototype && Object.getOwnPropertyNames(sub.prototype).length > 1);
+        if (isClass) {
+          instance = new sub(ctx, cfg);
+          if (typeof instance.start === "function") {
+            Promise.resolve(instance.start()).catch((err) => {
+              writeErr(`sub-service start failed (${sub.name || "anon"}):`, err?.message || err);
+            });
+          }
+          addDisposer(dispose);
+        } else {
+          const ret = sub(ctx, cfg);
+          if (typeof ret === "function") addDisposer(ret);
+        }
+      } else if (sub && typeof sub.apply === "function") {
+        const ret = sub.apply(ctx, cfg);
+        if (typeof ret === "function") addDisposer(ret);
+      }
+      return { dispose };
+    },
+    fork(sub, subConfig = {}) {
+      return ctx.plugin(sub, subConfig);
     },
   };
 
