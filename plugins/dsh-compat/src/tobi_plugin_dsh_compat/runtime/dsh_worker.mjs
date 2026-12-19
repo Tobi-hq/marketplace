@@ -84,7 +84,10 @@ function createCordisContext(pluginState) {
   };
 
   const webServerService = {
-    register(routeDef) {
+    register(routeDef, maybeHandler) {
+      if (typeof routeDef === "string" && typeof maybeHandler === "function") {
+        routeDef = { kind: "prefix", path: routeDef, handler: maybeHandler };
+      }
       if (!routeDef || typeof routeDef.handler !== "function" || typeof routeDef.path !== "string") {
         return () => {};
       }
@@ -100,17 +103,14 @@ function createCordisContext(pluginState) {
         if (idx >= 0) webServerRoutes.splice(idx, 1);
       });
     },
-    register(routeDef, maybeHandler) {
-      if (typeof routeDef === "string" && typeof maybeHandler === "function") {
-        return webServerService.registerRoute({ kind: "prefix", path: routeDef, handler: maybeHandler });
-      }
-      return webServerService.registerRoute(routeDef);
+    registerRoute(routeDef, maybeHandler) {
+      return webServerService.register(routeDef, maybeHandler);
     },
     registerPrefix(routePath, handler) {
-      return webServerService.registerRoute({ kind: "prefix", path: routePath, handler });
+      return webServerService.register({ kind: "prefix", path: routePath, handler });
     },
     registerExact(routePath, handler) {
-      return webServerService.registerRoute({ kind: "exact", path: routePath, handler });
+      return webServerService.register({ kind: "exact", path: routePath, handler });
     },
     registerUpgrade(_routePath, _handler) {
       // Sandboxed virtual HTTP proxy intentionally does not expose raw WebSocket upgrades
