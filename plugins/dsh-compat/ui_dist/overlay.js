@@ -149,6 +149,32 @@
     return new Response(respBody, { status: proxied.status || 200, headers: proxied.headers || {} });
   };
 
+  // 1b. Virtual navigator.sendBeacon() proxy -> routes through window.fetch() so
+  //     lifecycle beacons like /page-visible work cleanly under CSP connect-src 'none'.
+  if (typeof navigator !== "undefined") {
+    try {
+      navigator.sendBeacon = function (url, data) {
+        var body = "";
+        if (typeof data === "string") {
+          body = data;
+        } else if (data && typeof Blob !== "undefined" && data instanceof Blob) {
+          data.text().then(function (txt) {
+            window.fetch(String(url), { method: "POST", body: txt }).catch(function () {});
+          }).catch(function () {});
+          return true;
+        } else if (data != null) {
+          try {
+            body = JSON.stringify(data);
+          } catch (_) {
+            body = String(data);
+          }
+        }
+        window.fetch(String(url), { method: "POST", body: body }).catch(function () {});
+        return true;
+      };
+    } catch (_) {}
+  }
+
   // 2. Non-crashing EventSource shim under CSP connect-src 'none'
   window.EventSource = function VirtualEventSource(url) {
     this.url = url;
