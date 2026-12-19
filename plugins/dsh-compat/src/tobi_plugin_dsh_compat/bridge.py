@@ -347,6 +347,7 @@ class DshBridgeManager:
             "--no-fund",
             "--omit=dev",
             "--ignore-scripts",
+            "--legacy-peer-deps",
         ]
         reg = registry.strip()
         if reg and reg.startswith("https://"):
