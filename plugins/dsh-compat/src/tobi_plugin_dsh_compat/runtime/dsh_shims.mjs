@@ -167,6 +167,14 @@ export default { credentialRef, resolveCredential };
 `;
 
 const LLM_SHIM_SOURCE = `
+export class HarnessError extends Error {
+  constructor(message, code = "HARNESS_ERROR", details = undefined) {
+    super(String(message || "HarnessError"));
+    this.name = "HarnessError";
+    this.code = code;
+    this.details = details;
+  }
+}
 export const ReasoningEffortId = Object.freeze({
   NONE: "none",
   LOW: "low",
@@ -185,6 +193,7 @@ export function createAssistantMessage(content, extra = {}) {
   return { role: "assistant", content: content ?? "", ...extra };
 }
 export default {
+  HarnessError,
   BlockAssembler,
   ReasoningEffortId,
   createUserMessage,
@@ -192,13 +201,47 @@ export default {
 };
 `;
 
+const SANDBOX_SHIM_SOURCE = `
+export function writableRoots(cfg) {
+  if (cfg && Array.isArray(cfg.writableRoots)) return cfg.writableRoots;
+  return [];
+}
+export function isPathWritable() { return false; }
+export default { writableRoots, isPathWritable };
+`;
+
+const SKILL_SHIM_SOURCE = `
+export const BUNDLED_SKILL_RANK = 100;
+export const USER_SKILL_RANK = 200;
+export default { BUNDLED_SKILL_RANK, USER_SKILL_RANK };
+`;
+
+const TOOLS_PIPELINE_SHIM_SOURCE = `
+export class AgentToolRegistry {
+  constructor() { this._tools = new Map(); }
+  register(t) { if (t && t.name) this._tools.set(t.name, t); return () => {}; }
+  list() { return Array.from(this._tools.values()); }
+}
+export default { AgentToolRegistry };
+`;
+
+const SESSION_SHIM_SOURCE = `
+export const SessionId = (v) => String(v || "");
+export function isSessionId(v) { return typeof v === "string" && v.length > 0; }
+export default { SessionId, isSessionId };
+`;
+
 const VIRTUAL_SHIMS = {
   "@deepseek-ai/dsh-tools": { url: "dsh-shim://dsh-tools", source: DSH_TOOLS_SHIM_SOURCE },
+  "@deepseek-ai/dsh-tools/pipeline": { url: "dsh-shim://dsh-tools-pipeline", source: TOOLS_PIPELINE_SHIM_SOURCE },
   "@deepseek-ai/cordis": { url: "dsh-shim://cordis", source: CORDIS_SHIM_SOURCE },
   "@deepseek-ai/schemastery": { url: "dsh-shim://schemastery", source: SCHEMASTERY_SHIM_SOURCE },
   "@deepseek-ai/dsh-home-paths": { url: "dsh-shim://dsh-home-paths", source: HOME_PATHS_SHIM_SOURCE },
   "@deepseek-ai/dsh-credentials": { url: "dsh-shim://dsh-credentials", source: CREDENTIALS_SHIM_SOURCE },
   "@deepseek-ai/dsh-llm": { url: "dsh-shim://dsh-llm", source: LLM_SHIM_SOURCE },
+  "@deepseek-ai/dsh-sandbox": { url: "dsh-shim://dsh-sandbox", source: SANDBOX_SHIM_SOURCE },
+  "@deepseek-ai/dsh-skill": { url: "dsh-shim://dsh-skill", source: SKILL_SHIM_SOURCE },
+  "@deepseek-ai/dsh-session": { url: "dsh-shim://dsh-session", source: SESSION_SHIM_SOURCE },
 };
 
 const VIRTUAL_SHIMS_BY_URL = Object.fromEntries(
