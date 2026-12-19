@@ -15,9 +15,23 @@ from pathlib import Path
 
 from tobi_plugin_sdk import SdkModel
 
+_COLOR_VAL = r"""#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*[0-9.]+)?\s*\)"""
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
-_CSS_VAR_RE = re.compile(
-    r"""["']?(--[A-Za-z0-9_-]+)["']?\s*:\s*["']?(#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*[0-9.]+)?\s*\))"""
+_CSS_VAR_RE = re.compile(rf"""["']?(--[A-Za-z0-9_-]+)["']?\s*:\s*["']?({_COLOR_VAL})""")
+_CSS_VAR_REF_RE = re.compile(
+    r"""["']?(--[A-Za-z0-9_-]+)["']?\s*:\s*["']?var\(\s*(--[A-Za-z0-9_-]+)\s*\)"""
+)
+_DUAL_MODE_LD_RE = re.compile(
+    rf"""["']?(--[A-Za-z0-9_-]+)["']?\s*:\s*\{{\s*["']?light["']?\s*:\s*["']({_COLOR_VAL})["']\s*,\s*["']?dark["']?\s*:\s*["']({_COLOR_VAL})["']""",
+    re.DOTALL,
+)
+_DUAL_MODE_DL_RE = re.compile(
+    rf"""["']?(--[A-Za-z0-9_-]+)["']?\s*:\s*\{{\s*["']?dark["']?\s*:\s*["']({_COLOR_VAL})["']\s*,\s*["']?light["']?\s*:\s*["']({_COLOR_VAL})["']""",
+    re.DOTALL,
+)
+_JS_PROP_COLOR_RE = re.compile(rf"""\b([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*["']({_COLOR_VAL})["']""")
+_JS_VAR_PROP_REF_RE = re.compile(
+    r"""["']?(--dsw-[A-Za-z0-9_-]+)["']?\s*:\s*[a-zA-Z_$][a-zA-Z0-9_$]*\.([a-zA-Z_][a-zA-Z0-9_]*)"""
 )
 _RGB_RE = re.compile(r"^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[0-9.]+)?\s*\)$")
 _WALLPAPER_CANDIDATE_NAMES = (
@@ -31,6 +45,12 @@ _WALLPAPER_CANDIDATE_NAMES = (
     "assets/wallpaper.webp",
     "assets/wallpaper.jpg",
     "assets/wallpaper.png",
+    "assets/bg.webp",
+    "assets/bg.jpg",
+    "assets/bg.png",
+    "assets/cover.webp",
+    "assets/cover.jpg",
+    "assets/cover.png",
     "background.jpg",
     "background.png",
     "background.webp",
@@ -96,9 +116,27 @@ def _pick_first(
     return fallback
 
 
-def _extract_raw_tokens(source: Path) -> tuple[str, str, dict[str, dict[str, str]]]:
-    """Return ``(theme_name, description, {'dark': {...}, 'light': {...}})`` without running JS."""
+def _read_js_code_text(path: Path, *, max_total_bytes: int = 4 * 1024 * 1024) -> str:
+    """Read a JS file safely, skipping huge single-line base64 media blobs."""
+    if path.stat().st_size <= max_total_bytes:
+        return path.read_text(encoding="utf-8", errors="ignore")
+    chunks: list[str] = []
+    total = 0
+    with path.open("r", encoding="utf-8", errors="ignore") as fh:
+        for line in fh:
+            if len(line) > 32_768:
+                continue
+            chunks.append(line)
+            total += len(line)
+            if total >= max_total_bytes:
+                break
+    return "".join(chunks)
+
+
+def _extract_raw_tokens(source: Path) -> tuple[str, str, str, dict[str, dict[str, str]]]:
+    """Return ``(slug_base, theme_name, description, {'dark': {...}, 'light': {...}})`` without running JS."""
     pkg_dir = source if source.is_dir() else source.parent
+    slug_base = pkg_dir.name
     theme_name = pkg_dir.name
     description = f"Pure-data Tobi theme statically imported from {pkg_dir.name} (zero JS)."
 
@@ -107,7 +145,11 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, dict[str, dict[str, str
         try:
             pkg = json.loads(pkg_json.read_text(encoding="utf-8"))
             if isinstance(pkg, dict):
-                theme_name = str(pkg.get("name") or theme_name)
+                if pkg.get("name"):
+                    pkg_name = str(pkg["name"])
+                    theme_name = pkg_name
+                    # Strip npm @scope/ for a clean slug base
+                    slug_base = pkg_name.split("/")[-1]
                 if pkg.get("description"):
                     description = str(pkg["description"])[:200]
         except json.JSONDecodeError:
@@ -121,6 +163,8 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, dict[str, dict[str, str
         try:
             skin = json.loads(skin_json.read_text(encoding="utf-8"))
             if isinstance(skin, dict):
+                if skin.get("id") and isinstance(skin["id"], str):
+                    slug_base = skin["id"]
                 if skin.get("name"):
                     theme_name = str(skin["name"])
                 if skin.get("description"):
@@ -183,23 +227,62 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, dict[str, dict[str, str
             modes["dark"].setdefault(var_name, hex_val)
 
     # 3. Static read-only regex scan of bundled JS CSS literals (zero JS execution)
-    if not modes["dark"] and not modes["light"]:
+    if len(modes["dark"]) < 4 and len(modes["light"]) < 4:
         js_cands = [
             pkg_dir / "client.js",
             pkg_dir / "lib" / "client.js",
+            pkg_dir / "lib" / "client.template.js",
             pkg_dir / "dist" / "client.js",
             pkg_dir / "index.js",
             pkg_dir / "lib" / "index.js",
             pkg_dir / "dist" / "index.js",
         ]
+        dual_light: dict[str, str] = {}
+        dual_dark: dict[str, str] = {}
         found_vars: dict[str, str] = {}
+        all_css_vars: dict[str, str] = {}
+        css_var_refs: list[tuple[str, str]] = []
+        js_props: dict[str, str] = {}
+        js_var_prop_refs: list[tuple[str, str]] = []
+
         for js_cand in js_cands:
-            if js_cand.is_file() and js_cand.stat().st_size <= 8 * 1024 * 1024:
-                js_text = js_cand.read_text(encoding="utf-8", errors="ignore")
-                for var_name, hex_val in _CSS_VAR_RE.findall(js_text):
-                    if var_name.startswith("--dsw-"):
-                        found_vars.setdefault(var_name, hex_val)
-        if found_vars:
+            if not js_cand.is_file():
+                continue
+            js_text = _read_js_code_text(js_cand)
+            for var_name, light_v, dark_v in _DUAL_MODE_LD_RE.findall(js_text):
+                if var_name.startswith("--dsw-"):
+                    dual_light.setdefault(var_name, light_v)
+                    dual_dark.setdefault(var_name, dark_v)
+            for var_name, dark_v, light_v in _DUAL_MODE_DL_RE.findall(js_text):
+                if var_name.startswith("--dsw-"):
+                    dual_dark.setdefault(var_name, dark_v)
+                    dual_light.setdefault(var_name, light_v)
+            for var_name, hex_val in _CSS_VAR_RE.findall(js_text):
+                all_css_vars.setdefault(var_name, hex_val)
+                if var_name.startswith("--dsw-"):
+                    found_vars.setdefault(var_name, hex_val)
+            for var_name, ref_name in _CSS_VAR_REF_RE.findall(js_text):
+                if var_name.startswith("--dsw-"):
+                    css_var_refs.append((var_name, ref_name))
+            for prop_name, hex_val in _JS_PROP_COLOR_RE.findall(js_text):
+                js_props.setdefault(prop_name, hex_val)
+            for var_name, prop_name in _JS_VAR_PROP_REF_RE.findall(js_text):
+                js_var_prop_refs.append((var_name, prop_name))
+
+        # Resolve 1-level CSS var(--other) and JS obj.prop references
+        for var_name, ref_name in css_var_refs:
+            if var_name not in found_vars and ref_name in all_css_vars:
+                found_vars[var_name] = all_css_vars[ref_name]
+        for var_name, prop_name in js_var_prop_refs:
+            if var_name not in found_vars and prop_name in js_props:
+                found_vars[var_name] = js_props[prop_name]
+
+        if dual_light or dual_dark:
+            if dual_light:
+                modes["light"].update(dual_light)
+            if dual_dark:
+                modes["dark"].update(dual_dark)
+        elif found_vars:
             bg_hex = _normalize_hex(
                 found_vars.get("--dsw-alias-bg-base")
                 or found_vars.get("--dsw-alias-bg-module-platform")
@@ -211,7 +294,7 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, dict[str, dict[str, str
             target_mode = skin_mode_hint or ("light" if luma >= 140 else "dark")
             modes[target_mode].update(found_vars)
 
-    return theme_name, description, modes
+    return slug_base, theme_name, description, modes
 
 
 def _find_local_wallpaper(target: Path) -> Path | None:
@@ -323,7 +406,7 @@ def import_dsh_theme(
     if not target.exists():
         raise FileNotFoundError(f"dsh theme source not found: {target}")
 
-    theme_name, description, modes = _extract_raw_tokens(target)
+    slug_base, theme_name, description, modes = _extract_raw_tokens(target)
     wallpaper_src = _find_local_wallpaper(target)
     available = [m for m in ("dark", "light") if modes[m]]
     if not available and wallpaper_src is not None:
@@ -338,12 +421,15 @@ def import_dsh_theme(
     selected = (
         [appearance] if appearance in ("dark", "light") and modes.get(appearance) else available
     )
+    clean_base = re.sub(r"^dsh-", "", _slugify_theme_id(slug_base)) or "theme"
     results: list[ImportedTobiTheme] = []
     for mode in selected:
         raw = modes[mode]
         suffix = f" ({mode})" if len(selected) > 1 else ""
         display_name = f"{theme_name}{suffix}"
-        slug = _slugify_theme_id(f"dsh-{theme_name}-{mode}" if len(selected) > 1 else f"dsh-{theme_name}")
+        slug = _slugify_theme_id(
+            f"dsh-{clean_base}-{mode}" if len(selected) > 1 else f"dsh-{clean_base}"
+        )
         results.append(
             ImportedTobiTheme(
                 id=slug,
