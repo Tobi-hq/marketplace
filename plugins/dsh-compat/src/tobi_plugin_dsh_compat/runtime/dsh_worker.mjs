@@ -100,6 +100,12 @@ function createCordisContext(pluginState) {
         if (idx >= 0) webServerRoutes.splice(idx, 1);
       });
     },
+    register(routeDef, maybeHandler) {
+      if (typeof routeDef === "string" && typeof maybeHandler === "function") {
+        return webServerService.registerRoute({ kind: "prefix", path: routeDef, handler: maybeHandler });
+      }
+      return webServerService.registerRoute(routeDef);
+    },
     registerPrefix(routePath, handler) {
       return webServerService.registerRoute({ kind: "prefix", path: routePath, handler });
     },
@@ -115,6 +121,9 @@ function createCordisContext(pluginState) {
   const toolsService = {
     defineTool(def) {
       return { ...def };
+    },
+    include() {
+      return addDisposer(() => {});
     },
     register(toolDef) {
       if (!toolDef || typeof toolDef.name !== "string" || !toolDef.name.trim()) {
@@ -214,6 +223,15 @@ function createCordisContext(pluginState) {
     },
   };
 
+  const skillsService = {
+    registerProvider() {
+      return addDisposer(() => {});
+    },
+    register() {
+      return addDisposer(() => {});
+    },
+  };
+
   const providedServices = new Map();
 
   const ctx = {
@@ -225,6 +243,7 @@ function createCordisContext(pluginState) {
     connection: connectionService,
     agentDefaultModel: agentDefaultModelService,
     credentials: credentialsService,
+    skills: skillsService,
     logger: {
       info: (...a) => writeErr(`[${pluginState.id}]`, ...a),
       warn: (...a) => writeErr(`[${pluginState.id}:warn]`, ...a),
@@ -345,6 +364,7 @@ function createCordisContext(pluginState) {
       if (serviceName === "connection") return connectionService;
       if (serviceName === "agentDefaultModel") return agentDefaultModelService;
       if (serviceName === "credentials") return credentialsService;
+      if (serviceName === "skills") return skillsService;
       if (providedServices.has(serviceName)) return providedServices.get(serviceName);
       return undefined;
     },
@@ -364,6 +384,7 @@ function createCordisContext(pluginState) {
         "connection",
         "agentDefaultModel",
         "credentials",
+        "skills",
         ...providedServices.keys(),
       ]);
       const satisfied = reqList.every((d) => available.has(d));

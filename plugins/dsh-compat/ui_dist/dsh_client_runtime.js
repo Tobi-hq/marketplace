@@ -722,6 +722,8 @@
         return ctx;
       },
       locale: {
+        getSnapshot: function () { return { locale: "zh-CN" }; },
+        subscribe: function () { return function () {}; },
         register: function (ns, dicts) {
           localeDicts[ns] = dicts || {};
           return function () { delete localeDicts[ns]; };
