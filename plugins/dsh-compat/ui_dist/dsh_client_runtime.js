@@ -398,6 +398,81 @@
     window.FontFace.prototype = OrigFontFace.prototype;
   }
 
+  // 2c. Virtual window.Audio proxy (e.g. dsh-pet click-duck.wav -> blob: URL cache)
+  var audioBlobUrlCache = {};
+  var audioBlobInflight = {};
+  var VIRTUAL_AUDIO_EXT_RE = /\.(wav|mp3|ogg|m4a|aac|flac)(?:[?#].*)?$/i;
+
+  function toVirtualAudioPath(rawUrl) {
+    var u = String(rawUrl || "").trim();
+    if (!u || u.indexOf("data:") === 0 || u.indexOf("blob:") === 0) return null;
+    if (/^https?:\/\//i.test(u) && u.indexOf("http://127.0.0.1") !== 0 && u.indexOf("http://localhost") !== 0) {
+      return null;
+    }
+    if (!VIRTUAL_AUDIO_EXT_RE.test(u)) return null;
+    var path = u;
+    if (/^https?:\/\//i.test(u)) {
+      try {
+        var parsed = new URL(u);
+        path = parsed.pathname + parsed.search;
+      } catch (_) {
+        return null;
+      }
+    }
+    path = path.replace(/^\/plugin-ui\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/?#]+/, "");
+    path = path.replace(/^\.\//, "");
+    if (!path) return null;
+    if (path.charAt(0) !== "/") path = "/" + path;
+    return path;
+  }
+
+  function fetchAudioBlobUrl(vPath) {
+    if (audioBlobUrlCache[vPath]) return Promise.resolve(audioBlobUrlCache[vPath]);
+    if (audioBlobInflight[vPath]) return audioBlobInflight[vPath];
+    audioBlobInflight[vPath] = window.fetch(vPath)
+      .then(function (resp) {
+        if (!resp || !resp.ok) return null;
+        return resp.blob().then(function (blob) {
+          if (!blob || !blob.size) return null;
+          var burl = URL.createObjectURL(blob);
+          audioBlobUrlCache[vPath] = burl;
+          return burl;
+        });
+      })
+      .catch(function () { return null; })
+      .finally(function () { delete audioBlobInflight[vPath]; });
+    return audioBlobInflight[vPath];
+  }
+
+  if (typeof window.Audio === "function") {
+    var OrigAudio = window.Audio;
+    window.Audio = function VirtualAudio(src) {
+      var vPath = src ? toVirtualAudioPath(src) : null;
+      if (!vPath) return new OrigAudio(src);
+      var el = new OrigAudio();
+      var origPlay = el.play.bind(el);
+      var readyPromise = null;
+      if (audioBlobUrlCache[vPath]) {
+        el.src = audioBlobUrlCache[vPath];
+      } else {
+        readyPromise = fetchAudioBlobUrl(vPath).then(function (burl) {
+          if (burl) el.src = burl;
+          return burl;
+        });
+        el.play = function () {
+          if (el.src) return origPlay();
+          return readyPromise.then(function (burl) {
+            if (!burl) return undefined;
+            if (!el.src) el.src = burl;
+            return origPlay();
+          });
+        };
+      }
+      return el;
+    };
+    window.Audio.prototype = OrigAudio.prototype;
+  }
+
   // 3. Real Preact-backed virtual require() + window.__ModuleLoader__
   var reactImpl = window.preactCompat || {
     createElement: function () { return null; },
