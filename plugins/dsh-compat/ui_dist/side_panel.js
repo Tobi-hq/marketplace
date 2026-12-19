@@ -39,7 +39,8 @@
 
     var current = registeredTabs.find(function (t) { return t.id === activeTabId; });
     $body.innerHTML = "";
-    var CompFn = current && (typeof current.Comp === "function" ? current.Comp : slotBodyById[current.id]);
+    var slotRec = current ? slotBodyById[current.id] : null;
+    var CompFn = current && (typeof current.Comp === "function" ? current.Comp : (slotRec && slotRec.Comp));
     if (!current || typeof CompFn !== "function") {
       $body.innerHTML = '<div class="sp-empty">正在加载标签页内容…</div>';
       return;
@@ -54,7 +55,17 @@
           subscribe: function () { return function () {}; },
           getSnapshot: function () { return { value: {}, writable: false }; },
         };
-        window.preact.render(rt.reactImpl.createElement(CompFn, { scope: defaultScope }), mountEl);
+        var props = { scope: defaultScope };
+        var slotMeta = (slotRec && slotRec.meta) || current.meta;
+        if (slotMeta && typeof slotMeta.inject === "function") {
+          try {
+            var extra = slotMeta.inject("");
+            if (extra && typeof extra === "object") {
+              Object.keys(extra).forEach(function (k) { props[k] = extra[k]; });
+            }
+          } catch (_) {}
+        }
+        window.preact.render(rt.reactImpl.createElement(CompFn, props), mountEl);
       }
     } catch (err) {
       mountEl.textContent = "侧栏组件渲染失败：" + (err && err.message ? err.message : String(err));
@@ -96,7 +107,13 @@
             var title = String(rawTitle || entry.name);
             var CompFn = typeof Comp === "function" ? Comp : (meta && (meta.component || meta.render || meta.Component));
             var existing = registeredTabs.find(function (t) { return t.id === tabId; });
-            var item = existing || { id: tabId, title: title, Comp: CompFn || slotBodyById[tabId] || null };
+            var preSlot = slotBodyById[tabId];
+            var item = existing || {
+              id: tabId,
+              title: title,
+              Comp: CompFn || (preSlot && preSlot.Comp) || null,
+              meta: (preSlot && preSlot.meta) || meta,
+            };
             if (existing) {
               existing.title = title;
               if (CompFn) existing.Comp = CompFn;
@@ -115,9 +132,12 @@
           onRegisterSlot: function (meta, Comp, disp) {
             if (meta && meta.name === "sidebar.right.pane.tab" && typeof Comp === "function") {
               var keyId = String(meta.id || meta.key || meta.tabId || meta.tab || entry.name);
-              slotBodyById[keyId] = Comp;
+              slotBodyById[keyId] = { Comp: Comp, meta: meta };
               registeredTabs.forEach(function (t) {
-                if (t.id === keyId && !t.Comp) t.Comp = Comp;
+                if (t.id === keyId && !t.Comp) {
+                  t.Comp = Comp;
+                  t.meta = meta;
+                }
               });
               renderTabs();
               var removeSlot = function () {

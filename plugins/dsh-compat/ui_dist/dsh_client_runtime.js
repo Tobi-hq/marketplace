@@ -762,6 +762,8 @@
       on: function () { return function () {}; },
       logger: { info: function () {}, warn: function () {}, error: function () {}, debug: function () {} },
     };
+    services.slots = ctx.slots;
+    services.locale = ctx.locale;
     return ctx;
   }
 
