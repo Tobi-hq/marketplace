@@ -390,6 +390,71 @@
     setTimeout(scheduleResizeCheck, 20);
   });
 
+  // 5. Sandboxed drag bridge: forward pointer drag on floating title bars / FABs
+  //    via screenX/screenY deltas so the host moves the overlay iframe smoothly
+  //    anywhere across Tobi Desktop without host-DOM injection.
+  var dragState = null;
+  document.addEventListener(
+    "pointerdown",
+    function (ev) {
+      if (ev.button !== 0) return;
+      var target = ev.target;
+      if (!target || typeof target.closest !== "function") return;
+      if (target.closest("button, a, input, textarea, select")) return;
+      var handle = target.closest("#dsh-ego-head, #dsh-ego-fab, [data-dsh-drag-handle]");
+      if (!handle) return;
+      dragState = {
+        pointerId: ev.pointerId,
+        lastX: ev.screenX,
+        lastY: ev.screenY,
+        moved: 0,
+        handle: handle,
+      };
+      try {
+        handle.setPointerCapture(ev.pointerId);
+      } catch (_) {}
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "pointermove",
+    function (ev) {
+      if (!dragState || ev.pointerId !== dragState.pointerId) return;
+      var dx = ev.screenX - dragState.lastX;
+      var dy = ev.screenY - dragState.lastY;
+      if (dx === 0 && dy === 0) return;
+      dragState.lastX = ev.screenX;
+      dragState.lastY = ev.screenY;
+      dragState.moved += Math.abs(dx) + Math.abs(dy);
+      postToHost({ type: "tobi:move", dx: dx, dy: dy });
+    },
+    true,
+  );
+
+  function finishDrag(ev) {
+    if (!dragState || (ev && ev.pointerId !== undefined && ev.pointerId !== dragState.pointerId)) {
+      return;
+    }
+    var wasDragged = dragState.moved >= 5;
+    try {
+      dragState.handle.releasePointerCapture(dragState.pointerId);
+    } catch (_) {}
+    dragState = null;
+    if (wasDragged) {
+      var swallowClick = function (clickEv) {
+        clickEv.stopPropagation();
+        clickEv.preventDefault();
+      };
+      window.addEventListener("click", swallowClick, true);
+      setTimeout(function () {
+        window.removeEventListener("click", swallowClick, true);
+      }, 60);
+    }
+  }
+  window.addEventListener("pointerup", finishDrag, true);
+  window.addEventListener("pointercancel", finishDrag, true);
+
   postToHost({ type: "tobi:ready" });
   sendSize(0, 0, false);
   syncOverlays();
