@@ -34,7 +34,7 @@ from .theme_import import import_dsh_theme
 app = PluginApp(
     plugin_id="tobi-official/dsh-compat",
     name="DeepSeek Harness (dsh) Sandboxed Bridge",
-    version="0.4.0",
+    version="0.4.1",
 )
 
 manager = DshBridgeManager()

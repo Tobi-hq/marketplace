@@ -866,9 +866,20 @@ class DshBridgeManager:
         routes = res.get("routes")
         return routes if isinstance(routes, list) else []
 
+    def _staged_client_dir(self) -> Path | None:
+        ui_dist = Path(__file__).resolve().parents[2] / "ui_dist"
+        if not ui_dist.is_dir():
+            return None
+        staged = ui_dist / "staged"
+        staged.mkdir(parents=True, exist_ok=True)
+        return staged
+
     def list_client_entries(self) -> list[dict[str, Any]]:
-        """Discover ``./client`` WebView bundle entries for trusted, enabled dsh plugins."""
+        """Discover and stage ``./client`` WebView bundles for trusted, enabled dsh plugins."""
+        staged_dir = self._staged_client_dir()
         entries: list[dict[str, Any]] = []
+        active_staged_files: set[str] = set()
+
         for rec in self._registry.all_records():
             if not rec.get("enabled") or not rec.get("trusted"):
                 continue
@@ -901,15 +912,40 @@ class DshBridgeManager:
                 continue
             if not client_file.is_file():
                 continue
+
+            name = str(rec.get("name") or pkg_dir.name)
+            sha = str(rec.get("sha256") or "")
+            staged_url = ""
+            if staged_dir is not None:
+                fname = f"{_slugify_package_spec(name)}.js"
+                dst = staged_dir / fname
+                try:
+                    shutil.copyfile(client_file, dst)
+                    active_staged_files.add(fname)
+                    staged_url = f"staged/{fname}?v={sha[:10] or '1'}"
+                except OSError:
+                    staged_url = ""
+
             entries.append(
                 {
-                    "name": str(rec.get("name") or pkg_dir.name),
+                    "name": name,
                     "source_path": str(rec.get("source_path") or ""),
                     "client_path": str(client_file),
+                    "staged_url": staged_url,
                     "size_bytes": client_file.stat().st_size,
-                    "sha256": str(rec.get("sha256") or ""),
+                    "sha256": sha,
                 }
             )
+
+        # Clean up staged scripts for disabled/removed plugins.
+        if staged_dir is not None:
+            for existing in staged_dir.glob("*.js"):
+                if existing.name not in active_staged_files:
+                    try:
+                        existing.unlink()
+                    except OSError:
+                        pass
+
         return entries
 
     def read_client_chunk(
