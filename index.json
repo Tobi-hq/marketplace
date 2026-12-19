@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-19T06:02:55Z",
+  "updated_at": "2026-12-19T06:12:39Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
@@ -31,7 +31,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "aafb2907539cd114b396117328707d1e63417f32",
+            "commit": "c035dd01d6fedc5fb96263e9c8bb81b444078615",
             "subdir": "plugins/chatgpt-subscription"
           },
           "sha256_manifest": "ef02e0a23068512ead09550ee6b2f6fb349b62f107d21fc801176446d6b5298c",
@@ -135,19 +135,19 @@
         "sandbox"
       ],
       "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/dsh-compat",
-      "latest": "0.3.2",
+      "latest": "0.4.0",
       "versions": {
-        "0.3.2": {
+        "0.4.0": {
           "plugin_api": "1",
           "tier": "stable",
           "python_requires": ">=3.11",
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "aafb2907539cd114b396117328707d1e63417f32",
+            "commit": "c035dd01d6fedc5fb96263e9c8bb81b444078615",
             "subdir": "plugins/dsh-compat"
           },
-          "sha256_manifest": "bc0e8f86824d63851efda6c0dd4c30538dacf309e858d13059b9c248ae386252",
+          "sha256_manifest": "409130f30c34f88956a57d38a557fd3597f718858f63e7d35cb4fe5f42450a24",
           "permissions": {
             "fs_read": true,
             "fs_write": true,
@@ -237,7 +237,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "aafb2907539cd114b396117328707d1e63417f32",
+            "commit": "c035dd01d6fedc5fb96263e9c8bb81b444078615",
             "subdir": "plugins/instaade"
           },
           "sha256_manifest": "f66bbea2e842d77bebdb89af96e6a91bcd4d8d4a362e6f85713db106b9b0e803",
@@ -307,7 +307,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "aafb2907539cd114b396117328707d1e63417f32",
+            "commit": "c035dd01d6fedc5fb96263e9c8bb81b444078615",
             "subdir": "plugins/web-search"
           },
           "sha256_manifest": "1e8a917f40c5ef60cbdd5a62c13e36e07898789535b2d0b1332e946c66d3fa71",
