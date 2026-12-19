@@ -659,11 +659,16 @@
   }
 
   function closeModal() {
+    if (state.activeInstallJobId) {
+      var cancelId = state.activeInstallJobId;
+      state.activeInstallJobId = "";
+      callRpc("install_cancel", { job_id: cancelId }, 5000).catch(function () {});
+    }
     $modal.classList.add("hidden");
   }
 
-  function setModalBusy(busy, label) {
-    $btnModalInstall.disabled = busy;
+  function setModalBusy(busy, label, cancellable) {
+    $btnModalInstall.disabled = busy && !cancellable;
     $btnModalAudit.disabled = busy;
     $btnModalTheme.disabled = busy;
     $btnModalTrustEnable.disabled = busy;
@@ -735,6 +740,14 @@
   });
 
   $btnModalInstall.addEventListener("click", async function () {
+    if (state.activeInstallJobId) {
+      var jid = state.activeInstallJobId;
+      state.activeInstallJobId = "";
+      $btnModalInstall.disabled = true;
+      $btnModalInstall.textContent = "正在取消…";
+      callRpc("install_cancel", { job_id: jid }, 5000).catch(function () {});
+      return;
+    }
     var spec = $inputSpec.value.trim();
     if (!spec) {
       $modalError.textContent = "请先输入 npm 包名或本地 .tgz 路径";
@@ -753,7 +766,7 @@
       $logElapsed.textContent = "0.0s";
       $logOutput.textContent = "$ npm install --ignore-scripts --legacy-peer-deps " + spec;
     }
-    setModalBusy(true, "安装中 (--ignore-scripts)…");
+    setModalBusy(true, "取消安装", true);
     try {
       var started = await callRpc(
         "install_start",
@@ -762,6 +775,7 @@
       );
       var jobId = started && started.job_id;
       if (!jobId) throw new Error("未能启动安装任务");
+      state.activeInstallJobId = jobId;
 
       var job = started;
       while (job.status === "running") {
@@ -780,6 +794,10 @@
         $logOutput.scrollTop = $logOutput.scrollHeight;
       }
 
+      if (job.status === "cancelled") {
+        if ($logStatus) $logStatus.textContent = "已取消安装";
+        return;
+      }
       if (job.status !== "done" || !job.result) {
         if ($logStatus) $logStatus.textContent = "安装失败";
         throw new Error(job.error || "安装失败");
@@ -803,6 +821,7 @@
       $modalError.textContent = err.message;
       $modalError.classList.remove("hidden");
     } finally {
+      state.activeInstallJobId = "";
       setModalBusy(false);
     }
   });
@@ -832,6 +851,7 @@
       $modalError.textContent = err.message;
       $modalError.classList.remove("hidden");
     } finally {
+      state.activeInstallJobId = "";
       setModalBusy(false);
     }
   });
@@ -882,6 +902,7 @@
       $modalError.textContent = err.message;
       $modalError.classList.remove("hidden");
     } finally {
+      state.activeInstallJobId = "";
       setModalBusy(false);
     }
   });

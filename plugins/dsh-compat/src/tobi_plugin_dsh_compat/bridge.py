@@ -260,10 +260,20 @@ class DshBridgeManager:
                     "--omit=dev",
                     "--ignore-scripts",
                     "--legacy-peer-deps",
+                    "--fetch-retries=1",
+                    "--fetch-retry-mintimeout=1500",
+                    "--fetch-retry-maxtimeout=5000",
+                    "--fetch-timeout=20000",
                 ]
                 reg = registry.strip()
                 if reg and reg.startswith("https://"):
                     cmd_args.extend(["--registry", reg])
+                    env["npm_config_registry"] = reg
+                # Isolate from stale host ~/.npmrc (e.g. defunct r.cnpmjs.org mirrors)
+                empty_npmrc = install_dir / ".tobi-npmrc"
+                if not empty_npmrc.exists():
+                    empty_npmrc.write_text("", encoding="utf-8")
+                env["npm_config_userconfig"] = str(empty_npmrc)
                 cmd_args.append(spec)
 
                 _append_log(f"[tobi] target dir: {install_dir}")
@@ -276,6 +286,7 @@ class DshBridgeManager:
                     env=env,
                     creationflags=creationflags,
                 )
+                job["_proc"] = proc
 
                 async def _drain() -> None:
                     assert proc.stdout is not None
@@ -324,14 +335,38 @@ class DshBridgeManager:
                     "record": record,
                 }
                 job["status"] = "done"
+            except asyncio.CancelledError:
+                _append_log("[tobi] 安装已取消")
+                job["error"] = "安装已取消"
+                job["status"] = "cancelled"
             except Exception as exc:
-                _append_log(f"[error] {exc}")
-                job["error"] = str(exc)
-                job["status"] = "error"
+                if job.get("status") != "cancelled":
+                    _append_log(f"[error] {exc}")
+                    job["error"] = str(exc)
+                    job["status"] = "error"
             finally:
+                job.pop("_proc", None)
                 job["finished_at"] = time.monotonic()
 
-        asyncio.create_task(_runner())
+        job["_task"] = asyncio.create_task(_runner())
+        return self.get_install_job(job_id)
+
+    def cancel_install_job(self, job_id: str) -> dict[str, Any]:
+        job = self._install_jobs.get(job_id)
+        if not job:
+            return {"ok": True, "job_id": job_id, "status": "not_found"}
+        if job.get("status") == "running":
+            job["status"] = "cancelled"
+            job["error"] = "安装已取消"
+            proc = job.get("_proc")
+            if proc is not None and getattr(proc, "returncode", None) is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            task = job.get("_task")
+            if task is not None and not task.done():
+                task.cancel()
         return self.get_install_job(job_id)
 
     def get_install_job(self, job_id: str) -> dict[str, Any]:

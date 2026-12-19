@@ -547,6 +547,12 @@ async def rpc_install_status(ctx: RpcContext, params: dict[str, Any]) -> dict[st
     return job
 
 
+@app.rpc("install_cancel")
+async def rpc_install_cancel(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    del ctx
+    return manager.cancel_install_job(str(params.get("job_id") or ""))
+
+
 @app.rpc("registry")
 async def rpc_registry(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     del params
