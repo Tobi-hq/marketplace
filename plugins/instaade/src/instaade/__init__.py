@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 DEFAULT_ROOT = "/data/workspace"
 # UI and sandbox are loaded in the same plugin worker. Never persist credentials.
 _choices: dict[bytes, str] = {}

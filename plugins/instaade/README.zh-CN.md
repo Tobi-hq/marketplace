@@ -1,4 +1,4 @@
-# InstaADE · InstaBox for Tobi（0.4.0）
+# InstaADE · InstaBox for Tobi（0.5.0）
 
 > **语言：** [English](README.md) · 简体中文
 
@@ -11,7 +11,7 @@
 - **云机器交互终端 PTY（Tobi `0.1.7+`，macOS/Linux）**：通过 `POST /v1/machines/{id}/ssh-tokens` 签发 1 小时短效 SSH token，使用 `ssh-keyscan` 校验 `hostKeyFingerprint` 指纹钉扎，关闭/卸载时自动撤销 token。
 - **快路径会话创建与原生检查点**：单次往返远程健康检查（60 秒缓存）、单命令原生 Git 检查点、非 Git 目录平滑降级。
 - **左栏完整观测控制台**：
-  - **实例卡片**：选用、启动、暂停、恢复、重命名、停止、删除及按模板/规格新建机器。
+  - **实例卡片与硬件/磁盘扩容**：选用、启动、暂停、恢复、重命名、停止、删除及按模板/规格新建机器；支持运行中直接在线扩容 `/data` 磁盘（免重启）以及停机状态下调整 CPU/内存规格（按工作区 `allowedSpecs` 与 `maxDiskGiB` 上限校验）。
   - **实时状态监控**：只读固定脚本每 5 秒采样 CPU、内存、磁盘、负载、运行时长与 RSS 前 8 进程，绘制 90 次采样趋势图。
   - **端口转发管理**：通过官方 `instabox port-forward` 建立仅监听 `127.0.0.1` 的私有 SSH 隧道，不发布公网 URL。
   - **文件同步进度**：实时观测 Tobi Core `core_fallback` 代理读写与删除，内置敏感路径拦截（`.git`、`.venv`、`.ssh`、`.aws`、`.gnupg`、`.env`、`.npmrc` 等）。
@@ -38,6 +38,7 @@
 /instabox create demo [模板ID]
 /instabox use 机器ID
 /instabox rename 机器ID 新名称
+/instabox resize 机器ID [--size VCPUS:MEM_MIB] [--disk GIB]
 /instabox suspend 机器ID
 /instabox resume 机器ID
 /instabox stop 机器ID --confirm

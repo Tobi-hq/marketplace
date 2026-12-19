@@ -3,10 +3,34 @@
 from . import choose, selected
 
 HELP = """/instabox list | templates | use ID | start ID | suspend ID | resume ID
-/instabox create NAME [TEMPLATE] | rename ID NAME | stop ID --confirm | delete ID --confirm
-新建、启动和恢复可能计费。停止将丢失运行中进程，删除不可撤销。
+/instabox create NAME [TEMPLATE] | rename ID NAME | resize ID [--size VCPUS:MEM_MIB] [--disk GIB]
+/instabox stop ID --confirm | delete ID --confirm
+新建、启动、恢复与扩容可能计费。停止将丢失运行中进程，删除不可撤销。
 选用后请新建完全访问会话，选择 instabox 后端。"""
 NO_KEY = "在插件设置中保存 INSTABOX_API_KEY，然后重新加载插件。请勿在聊天中发送密钥。"
+
+
+def _parse_resize_flags(flags: list[str]) -> tuple[str | None, int | None]:
+    size: str | None = None
+    disk_gib: int | None = None
+    idx = 0
+    while idx < len(flags):
+        flag = flags[idx]
+        if flag == "--size" and idx + 1 < len(flags):
+            size = flags[idx + 1].strip()
+            idx += 2
+        elif flag == "--disk" and idx + 1 < len(flags):
+            raw = flags[idx + 1].strip()
+            try:
+                disk_gib = int(raw)
+            except ValueError:
+                raise ValueError("磁盘大小必须为 1–1024 GiB 的整数。") from None
+            idx += 2
+        else:
+            raise ValueError(HELP)
+    if not size and disk_gib is None:
+        raise ValueError(HELP)
+    return size, disk_gib
 
 
 async def template_ids(api, *, creatable_only=False):
@@ -45,6 +69,9 @@ async def manage(api, key, settings, args, *, size="default"):
             machine = await api.create(name, *template, size=size)
         case ["rename", mid, name] if name:
             machine = await api.rename(mid, name)
+        case ["resize", mid, *flags] if flags:
+            size_opt, disk_opt = _parse_resize_flags(flags)
+            machine = await api.resize(mid, size=size_opt, disk_gib=disk_opt)
         case ["delete", mid, "--confirm"]:
             await api.delete(mid)
             if selected(key, settings) == mid:

@@ -1,4 +1,4 @@
-# InstaADE · InstaBox for Tobi (`0.4.0`)
+# InstaADE · InstaBox for Tobi (`0.5.0`)
 
 > **Language:** English · [简体中文](README.zh-CN.md)
 
@@ -11,7 +11,7 @@ Standalone Tobi Stable Tier v1 plugin (`tobi-official/instaade`) for managing [I
 - **Interactive Cloud Terminal / PTY (`Tobi 0.1.7+`, macOS/Linux)**: Issues short-lived 1-hour SSH tokens via `POST /v1/machines/{id}/ssh-tokens`, pins the gateway host key against `hostKeyFingerprint` via `ssh-keyscan`, and revokes the token automatically on close/unload.
 - **Fast Session Startup & Native Git Checkpoints**: Single-round-trip remote health check with 60s cache, native `checkpoint_create` / `checkpoint_restore` in one remote command, and graceful handling of non-Git directories.
 - **Full Observability in the Left Rail**:
-  - **Instance Cards**: Start, suspend, resume, select, rename, stop, delete, and create machines by template & CPU/memory size.
+  - **Instance Cards & Hardware/Disk Resize**: Start, suspend, resume, select, rename, stop, delete, create machines by template & CPU/memory size, grow `/data` disk online without restart, and resize CPU/memory on stopped machines within workspace `allowedSpecs` and `maxDiskGiB` limits.
   - **Live Status Monitor**: Read-only `/proc` sampling every 5s (CPU, memory, disk, load average, uptime, top 8 RSS processes) with 90-sample trend chart.
   - **Port Forwarding**: Private `127.0.0.1` SSH tunnels via official `instabox port-forward` CLI (no public URLs exposed).
   - **File Sync Progress**: Real-time visibility into Tobi Core `core_fallback` proxied file reads, writes, and deletes, with sensitive path protection (`.git`, `.env`, `.ssh`, `.aws`, `.gnupg`, `.venv`, `.npmrc`).
@@ -38,6 +38,7 @@ Standalone Tobi Stable Tier v1 plugin (`tobi-official/instaade`) for managing [I
 /instabox create demo [TEMPLATE_ID]
 /instabox use MACHINE_ID
 /instabox rename MACHINE_ID NEW_NAME
+/instabox resize MACHINE_ID [--size VCPUS:MEM_MIB] [--disk GIB]
 /instabox suspend MACHINE_ID
 /instabox resume MACHINE_ID
 /instabox stop MACHINE_ID --confirm

@@ -55,9 +55,26 @@ class Client:
                     401: "密钥无效",
                     403: "权限不足",
                     404: "资源不存在",
+                    409: "状态冲突",
                     429: "请求过于频繁，请稍后重试",
                 }.get(response.status, "请求失败，请刷新机器状态")
-                raise RuntimeError(f"Instabox HTTP {response.status} · {reason}")
+                detail = ""
+                if raw:
+                    try:
+                        err_body = json.loads(raw)
+                        if isinstance(err_body, dict):
+                            raw_msg = err_body.get("message") or (
+                                (err_body.get("error") or {}).get("message")
+                                if isinstance(err_body.get("error"), dict)
+                                else err_body.get("error")
+                            )
+                            if isinstance(raw_msg, str) and raw_msg.strip():
+                                detail = " · " + raw_msg.strip().replace(
+                                    self._key, "***"
+                                )[:240]
+                    except (ValueError, UnicodeError):
+                        pass
+                raise RuntimeError(f"Instabox HTTP {response.status} · {reason}{detail}")
             if not raw:
                 return {}
             if len(raw) > 16 * 1024 * 1024:
@@ -130,7 +147,7 @@ class Client:
             return machine_data(op["machine"])
         return await self.machine(op.get("machineId"))
 
-    async def sizes(self) -> dict[str, tuple[int, int]]:
+    async def workspace_limits(self) -> dict:
         # API keys are scoped to one workspace. Never combine multiple plans.
         orgs = (await self.request("GET", "orgs")).get("orgs")
         if (
@@ -139,7 +156,8 @@ class Client:
             or not isinstance(orgs[0], dict)
         ):
             raise InvalidResponse("无法确定当前工作区")
-        specs = orgs[0].get("allowedSpecs")
+        org = orgs[0]
+        specs = org.get("allowedSpecs")
         if not isinstance(specs, list):
             raise InvalidResponse("工作区未返回可用规格")
         sizes = {}
@@ -149,7 +167,14 @@ class Client:
             cpu, mem = spec.get("vcpus"), spec.get("memMiB")
             if all(type(n) is int and n > 0 for n in (cpu, mem)):
                 sizes[f"{cpu}:{mem}"] = (cpu, mem)
-        return sizes
+        limits = org.get("limits") if isinstance(org.get("limits"), dict) else {}
+        max_disk = limits.get("maxDiskGiB")
+        if type(max_disk) is not int or max_disk <= 0:
+            max_disk = None
+        return {"sizes": sizes, "max_disk_gib": max_disk}
+
+    async def sizes(self) -> dict[str, tuple[int, int]]:
+        return (await self.workspace_limits())["sizes"]
 
     async def create(self, name, template="", *, size="default"):
         body = {"name": name}
@@ -161,6 +186,32 @@ class Client:
                 raise ValueError("所选规格不可用，未创建机器，请重新选择。")
             body["vcpus"], body["memMiB"] = allowed[size]
         return await self.wait(await self.request("POST", "machines", body))
+
+    async def resize(self, mid, *, size=None, disk_gib=None):
+        body = {}
+        limits = None
+        if size and size != "default":
+            limits = await self.workspace_limits()
+            allowed = limits["sizes"]
+            if not isinstance(size, str) or size not in allowed:
+                raise ValueError("所选规格不可用，请重新选择工作区允许的规格。")
+            body["vcpus"], body["memMiB"] = allowed[size]
+        if disk_gib is not None:
+            if type(disk_gib) is not int or not (1 <= disk_gib <= 1024):
+                raise ValueError("磁盘大小必须为 1–1024 GiB 的整数。")
+            if limits is None:
+                try:
+                    limits = await self.workspace_limits()
+                except (RuntimeError, ValueError):
+                    limits = {}
+            max_disk = limits.get("max_disk_gib") if isinstance(limits, dict) else None
+            if max_disk is not None and disk_gib > max_disk:
+                raise ValueError(f"磁盘大小超出当前工作区上限（最大 {max_disk} GiB）。")
+            body["persistentDiskGiB"] = disk_gib
+        if not body:
+            raise ValueError("请指定新的 CPU/内存规格或磁盘大小。")
+        data = await self.request("PATCH", "machines/" + segment(mid), body)
+        return machine_data(data) if "name" in data else await self.wait(data)
 
     async def rename(self, mid, name):
         data = await self.request("PATCH", "machines/" + segment(mid), {"name": name})

@@ -8,7 +8,7 @@ Official federated Git plugin marketplace (`index.json` schema v1) for [Tobi](ht
 |---|---|---|---|
 | `tobi-official/web-search` | Web Search & Fetch | `0.1.0` | Pluggable web search (`web_search`) and Markdown page fetching (`web_fetch`) supporting DeepSeek Search/Fetch, Tavily, Exa, Brave, Firecrawl, Jina, SearXNG, DuckDuckGo, and SSRF-guarded direct HTTP fallback. |
 | `tobi-official/chatgpt-subscription` | ChatGPT Subscription (Codex) | `0.3.0` | Sign in with a ChatGPT Plus/Pro subscription via OAuth PKCE and use Codex models through Tobi's native OpenAI Responses transport with live quota reporting. |
-| `tobi-official/instaade` | InstaADE · InstaBox | `0.4.0` | Manage InstaBox cloud sandboxes with a bilingual (EN/ZH) WebView console, live status monitor, port forwarding, file sync telemetry, interactive topology, and cloud PTY. |
+| `tobi-official/instaade` | InstaADE · InstaBox | `0.5.0` | Manage InstaBox cloud sandboxes with a bilingual (EN/ZH) WebView console, hardware & online disk resizing, live status monitor, port forwarding, file sync telemetry, interactive topology, and cloud PTY. |
 
 ## Install in Tobi
 

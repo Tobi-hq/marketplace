@@ -271,11 +271,28 @@
     return `${t.protocol || "tcp"}://${t.local_host || "127.0.0.1"}:${t.local_port}`;
   }
 
+  function diskGiB(m) {
+    if (!m) return null;
+    const spec = m.spec || {};
+    const gib =
+      spec.persistentDiskGiB != null
+        ? spec.persistentDiskGiB
+        : m.persistentDiskGiB != null
+          ? m.persistentDiskGiB
+          : null;
+    if (Number.isFinite(Number(gib)) && Number(gib) > 0) return Math.round(Number(gib));
+    const mib = spec.diskMiB != null ? spec.diskMiB : m.diskMiB;
+    if (Number.isFinite(Number(mib)) && Number(mib) > 0) return Math.round(Number(mib) / 1024);
+    return null;
+  }
+
   function specText(m) {
     const spec = (m && m.spec) || {};
     const cpu = spec.vcpus != null ? spec.vcpus : m.vcpus;
     const mem = spec.memMiB != null ? spec.memMiB : m.memMiB;
-    return `${cpu != null ? cpu : "?"} vCPU · ${fmtMem(mem)}`;
+    const disk = diskGiB(m);
+    const base = `${cpu != null ? cpu : "?"} vCPU · ${fmtMem(mem)}`;
+    return disk != null ? `${base} · ${disk} GiB` : base;
   }
 
   function ensureSelections() {
@@ -376,6 +393,7 @@
     sessions,
     syncData,
     tunnelUrl,
+    diskGiB,
     specText,
     ensureSelections,
     setSelectOptions,

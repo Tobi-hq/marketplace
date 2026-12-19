@@ -13,6 +13,8 @@
     toast,
     copyText,
     findMachine,
+    diskGiB,
+    specText,
     setSelectOptions,
   } = A;
 
@@ -329,6 +331,12 @@
     const root = $("modal-root");
     if (!root) return;
     closeModal();
+    const isStopped = machine.state === "stopped";
+    const curSpec = (machine && machine.spec) || {};
+    const curCpu = curSpec.vcpus != null ? curSpec.vcpus : machine.vcpus;
+    const curMem = curSpec.memMiB != null ? curSpec.memMiB : machine.memMiB;
+    const curSizeKey = curCpu && curMem ? `${curCpu}:${curMem}` : "";
+    const curDisk = diskGiB(machine);
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop";
     backdrop.innerHTML = `
@@ -336,7 +344,7 @@
         <div class="modal-head">
           <div>
             <h2>${esc(machine.name)}</h2>
-            <p>${esc(machine.id)} · ${esc(stateLabel(machine.state))}</p>
+            <p>${esc(machine.id)} · ${esc(stateLabel(machine.state))} · ${esc(specText(machine))}</p>
           </div>
           <button class="btn btn-ghost btn-icon" type="button" data-modal-close title="${esc(t("modal_close_title"))}">×</button>
         </div>
@@ -349,6 +357,26 @@
                 <button class="btn btn-secondary" id="manage-rename" type="button">${esc(t("modal_save_name"))}</button>
               </div>
             </label>
+          </div>
+          <div class="form-stack" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--hairline)">
+            <h3 style="margin:0;font-size:13px">${esc(t("modal_resize_title"))}</h3>
+            <label class="field">
+              <span>${esc(t("modal_resize_spec"))}</span>
+              <select id="manage-size" class="input" ${isStopped ? "" : "disabled"}></select>
+            </label>
+            ${isStopped ? "" : `<p class="form-hint" style="margin:0">${esc(t("modal_resize_spec_stopped_hint"))}</p>`}
+            <label class="field">
+              <span>${esc(t("modal_resize_disk"))}</span>
+              <div class="inline-controls">
+                <input id="manage-disk" class="input" type="number" min="1" max="1024" step="1" placeholder="${esc(t("modal_resize_disk_ph"))}" value="${curDisk != null ? esc(curDisk) : ""}" />
+                <button class="btn btn-primary" id="manage-resize" type="button">${esc(t("modal_resize_apply"))}</button>
+              </div>
+            </label>
+            <p id="manage-resize-hint" class="form-hint" style="margin:0">${esc(
+              isStopped
+                ? t("modal_resize_disk_hint_stopped", { limit: "" })
+                : t("modal_resize_disk_hint_running", { limit: "" })
+            )}</p>
           </div>
           <div class="danger-zone">
             <h3>${esc(t("modal_danger_title"))}</h3>
@@ -369,20 +397,93 @@
     state.modal = "manage";
     state.modalClose = closeModal;
     const nameInput = backdrop.querySelector("#manage-name");
+    const sizeSelect = backdrop.querySelector("#manage-size");
+    const diskInput = backdrop.querySelector("#manage-disk");
+    const resizeHint = backdrop.querySelector("#manage-resize-hint");
+    const resizeBtn = backdrop.querySelector("#manage-resize");
     const confirmInput = backdrop.querySelector("#manage-confirm");
     const renameBtn = backdrop.querySelector("#manage-rename");
     const stopBtn = backdrop.querySelector("#manage-stop");
     const deleteBtn = backdrop.querySelector("#manage-delete");
     const errorEl = backdrop.querySelector("#manage-error");
+    let maxDiskGiB = 1024;
     const showError = (message) => {
       errorEl.textContent = message || "";
       errorEl.classList.toggle("hidden", !message);
     };
+    const fillResizeOptions = () => {
+      const opts = state.options || { sizes: [], max_disk_gib: null };
+      const keepLabel = t("modal_resize_spec_keep", { spec: specText(machine) });
+      const items = [{ value: "", label: keepLabel }].concat(
+        (opts.sizes || []).map((s) => ({ value: s.value, label: s.label || s.value }))
+      );
+      const selectedVal =
+        isStopped && curSizeKey && items.some((it) => it.value === curSizeKey) ? curSizeKey : "";
+      setSelectOptions(sizeSelect, items, selectedVal);
+      if (opts.max_disk_gib && Number(opts.max_disk_gib) > 0) {
+        maxDiskGiB = Number(opts.max_disk_gib);
+        diskInput.max = String(maxDiskGiB);
+        const limitText = t("modal_resize_disk_limit", { max: maxDiskGiB });
+        resizeHint.textContent = isStopped
+          ? t("modal_resize_disk_hint_stopped", { limit: limitText })
+          : t("modal_resize_disk_hint_running", { limit: limitText });
+      }
+    };
+    fillResizeOptions();
+    void loadOptions(false).then(() => {
+      if (state.modal === "manage" && sizeSelect.isConnected) fillResizeOptions();
+    });
     const close = closeModal;
     backdrop.addEventListener("click", (event) => {
       if (event.target === backdrop) closeModal();
       const closer = event.target.closest && event.target.closest("[data-modal-close]");
       if (closer) closeModal();
+    });
+    resizeBtn.addEventListener("click", () => {
+      if (state.busy) return;
+      const chosenSize = isStopped ? (sizeSelect.value || "").trim() : "";
+      const sizeChanged = Boolean(chosenSize && chosenSize !== curSizeKey);
+      const rawDisk = diskInput.value.trim();
+      let diskChanged = false;
+      let nextDisk = null;
+      if (rawDisk !== "") {
+        const parsed = Number(rawDisk);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > maxDiskGiB) {
+          showError(t("err_resize_disk_range", { max: maxDiskGiB }));
+          diskInput.focus();
+          return;
+        }
+        if (curDisk == null || parsed !== curDisk) {
+          diskChanged = true;
+          nextDisk = parsed;
+        }
+      }
+      if (!sizeChanged && !diskChanged) {
+        showError(t("err_resize_no_change"));
+        return;
+      }
+      showError("");
+      resizeBtn.disabled = true;
+      resizeBtn.innerHTML = `<span class="spinner"></span> ${esc(t("modal_resize_applying"))}`;
+      const payload = { machine_id: machine.id };
+      if (sizeChanged) payload.size = chosenSize;
+      if (diskChanged) payload.disk_gib = nextDisk;
+      void runMutation(
+        () => rpc("resize", payload, { timeout: 220000 }),
+        {
+          busy: t("busy_resize"),
+          success: (res) => (res && res.message) || t("ok_resize"),
+          modalClose: close,
+          onError: (message) => {
+            if (state.modal === "manage") showError(message);
+          },
+        }
+      ).finally(() => {
+        if (state.modal === "manage" && resizeBtn.isConnected) {
+          resizeBtn.disabled = Boolean(state.busy);
+          resizeBtn.textContent = t("modal_resize_apply");
+        }
+      });
     });
     renameBtn.addEventListener("click", () => {
       const name = nameInput.value.trim();

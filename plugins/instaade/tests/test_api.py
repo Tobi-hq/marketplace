@@ -111,3 +111,74 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError) as failure:
             await self.client.create("test")
         self.assertNotIn("secret-test-key", str(failure.exception))
+
+    async def test_resize_hardware_and_disk(self):
+        self.respond(
+            {
+                "orgs": [
+                    {
+                        "allowedSpecs": [
+                            {"vcpus": 4, "memMiB": 8192},
+                            {"vcpus": 8, "memMiB": 16384},
+                        ],
+                        "limits": {"maxDiskGiB": 200},
+                    }
+                ]
+            },
+            {
+                "id": "m1",
+                "name": "box",
+                "state": "stopped",
+                "vcpus": 8,
+                "memMiB": 16384,
+                "persistentDiskGiB": 80,
+            },
+        )
+        res = await self.client.resize("m1", size="8:16384", disk_gib=80)
+        self.assertEqual(res["vcpus"], 8)
+        self.assertEqual(res["persistentDiskGiB"], 80)
+        patch_call = self.connection.request.call_args_list[1].args
+        self.assertEqual(patch_call[:2], ("PATCH", "/v1/machines/m1"))
+        self.assertEqual(
+            json.loads(patch_call[2]),
+            {"vcpus": 8, "memMiB": 16384, "persistentDiskGiB": 80},
+        )
+
+    async def test_resize_rejects_invalid_and_over_limit(self):
+        with self.assertRaises(ValueError):
+            await self.client.resize("m1")
+        with self.assertRaises(ValueError):
+            await self.client.resize("m1", disk_gib=0)
+        with self.assertRaises(ValueError):
+            await self.client.resize("m1", disk_gib=2048)
+        self.respond(
+            {
+                "orgs": [
+                    {
+                        "allowedSpecs": [{"vcpus": 4, "memMiB": 8192}],
+                        "limits": {"maxDiskGiB": 100},
+                    }
+                ]
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "100 GiB"):
+            await self.client.resize("m1", disk_gib=150)
+
+        org_resp = Mock(status=200)
+        org_resp.read.return_value = json.dumps(
+            {
+                "orgs": [
+                    {
+                        "allowedSpecs": [{"vcpus": 4, "memMiB": 8192}],
+                        "limits": {"maxDiskGiB": 200},
+                    }
+                ]
+            }
+        ).encode()
+        conflict_resp = Mock(status=409)
+        conflict_resp.read.return_value = json.dumps(
+            {"message": "disk_too_small: minimum 24 GiB"}
+        ).encode()
+        self.connection.getresponse.side_effect = [org_resp, conflict_resp]
+        with self.assertRaisesRegex(RuntimeError, "minimum 24 GiB"):
+            await self.client.resize("m1", disk_gib=10)

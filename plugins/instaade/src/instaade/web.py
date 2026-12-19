@@ -36,6 +36,8 @@ _MACHINE_FIELDS = (
     "vcpus",
     "memMiB",
     "diskMiB",
+    "persistentDiskGiB",
+    "rootDiskGiB",
     "url",
     "expiresAt",
     "lastSeenAt",
@@ -353,13 +355,19 @@ def register_web_rpcs(app, client_provider) -> None:
         templates_error = None
         sizes = []
         sizes_error = None
+        max_disk_gib = None
         try:
             ids = await template_ids(api, creatable_only=True)
             templates = [{"id": item, "label": item} for item in ids]
         except (RuntimeError, ValueError, OSError) as exc:
             templates_error = _clean(exc, key)
         try:
-            available = await api.sizes()
+            if hasattr(api, "workspace_limits"):
+                info = await api.workspace_limits()
+                available = info.get("sizes") or {}
+                max_disk_gib = info.get("max_disk_gib")
+            else:
+                available = await api.sizes()
             for value, (cpu, mem) in available.items():
                 memory = f"{mem // 1024} GiB" if mem % 1024 == 0 else f"{mem} MiB"
                 sizes.append(
@@ -378,6 +386,7 @@ def register_web_rpcs(app, client_provider) -> None:
             "templates_error": templates_error,
             "sizes": sizes,
             "sizes_error": sizes_error,
+            "max_disk_gib": max_disk_gib,
         }
 
     @app.rpc("ports")
@@ -523,6 +532,43 @@ def register_web_rpcs(app, client_provider) -> None:
             ["rename", mid, name],
             machine_id=mid,
         )
+
+    @app.rpc("resize")
+    async def resize(ctx, params):
+        key = _key(ctx)
+        if not key:
+            return _fail(NO_KEY)
+        mid = str(params.get("machine_id") or "").strip()
+        if not mid:
+            return _fail("请选择机器。")
+        raw_size = str(params.get("size") or "").strip()
+        size = "" if raw_size in ("", "default") else raw_size
+        raw_disk = params.get("disk_gib")
+        disk_gib = None
+        if raw_disk not in (None, ""):
+            if isinstance(raw_disk, bool):
+                return _fail("磁盘大小必须为 1–1024 GiB 的整数。")
+            try:
+                disk_gib = int(raw_disk)
+            except (TypeError, ValueError):
+                return _fail("磁盘大小必须为 1–1024 GiB 的整数。")
+            if not (1 <= disk_gib <= 1024):
+                return _fail("磁盘大小必须为 1–1024 GiB 的整数。")
+        if not size and disk_gib is None:
+            return _fail("请指定新的 CPU/内存规格或磁盘大小。")
+        try:
+            api = client_provider(key)
+            machine = await api.resize(mid, size=size or None, disk_gib=disk_gib)
+            parts = []
+            if size:
+                parts.append(f"spec={size}")
+            if disk_gib is not None:
+                parts.append(f"disk={disk_gib} GiB")
+            message = f"{machine['name']} · {machine['id']} · {', '.join(parts)}"
+            telemetry.log(f"已调整规格：{message}", source="web", machine_id=mid)
+            return {"ok": True, "machine": _machine_view(machine), "message": message}
+        except (RuntimeError, ValueError, OSError) as exc:
+            return error_response(exc, key, machine_id=mid)
 
     @app.rpc("delete")
     async def delete(ctx, params):

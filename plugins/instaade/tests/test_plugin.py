@@ -79,6 +79,16 @@ class LocalMachine:
         self.box["name"] = name
         return self.box
 
+    async def resize(self, mid, *, size=None, disk_gib=None):
+        assert mid == "m1"
+        if size:
+            cpu, mem = (int(p) for p in size.split(":", 1))
+            self.box["vcpus"] = cpu
+            self.box["memMiB"] = mem
+        if disk_gib is not None:
+            self.box["persistentDiskGiB"] = disk_gib
+        return self.box
+
     async def action(self, mid, op):
         self.box["state"] = {
             "suspend": "suspended",
@@ -155,7 +165,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_web_manifest_and_assets(self):
         manifest = tomllib.loads((PLUGIN / "tobi-plugin.toml").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["plugin"]["version"], "0.4.0")
+        self.assertEqual(manifest["plugin"]["version"], "0.5.0")
         self.assertEqual(manifest["plugin"]["icon"], "assets/instabox-logo.svg")
         parsed = load_manifest_file(PLUGIN / "tobi-plugin.toml")
         self.assertEqual(parsed.plugin_id, PID)
@@ -239,6 +249,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             "action",
             "create",
             "rename",
+            "resize",
             "delete",
         ):
             self.assertIn(f"ext.tobi-official.instaade.{name}", full_methods)
@@ -246,7 +257,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         overview = await self.rpc("overview")
         self.assertTrue(overview["ok"])
         self.assertTrue(overview["has_key"])
-        self.assertEqual(overview["version"], "0.4.0")
+        self.assertEqual(overview["version"], "0.5.0")
         self.assertEqual([m["id"] for m in overview["machines"]], ["m1"])
         self.assertEqual(overview["machines"][0]["name"], "Demo")
         self.assertEqual(overview["settings"]["remote_root"], self.root)
