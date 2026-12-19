@@ -39,6 +39,14 @@
   var pending = {};
   var shortcutHandlers = {}; // id -> fn
   var sessionCache = { byId: {}, items: [], listeners: [] };
+  var latestAssetBaseUrl = "";
+
+  function updateAssetBaseFromUrl(urlStr) {
+    if (!urlStr || typeof urlStr !== "string") return;
+    var clean = urlStr.split("#")[0].split("?")[0];
+    var slash = clean.lastIndexOf("/");
+    if (slash > 0) latestAssetBaseUrl = clean.slice(0, slash + 1);
+  }
 
   function postToHost(payload) {
     if (window.parent && window.parent !== window) {
@@ -102,6 +110,10 @@
         });
       }
       if (d.theme) document.documentElement.setAttribute("data-theme", String(d.theme));
+      return;
+    }
+    if (d.type === "tobi:token_refreshed" && d.url) {
+      updateAssetBaseFromUrl(String(d.url));
       return;
     }
     if (d.type === "tobi:shortcut:triggered" && d.id && shortcutHandlers[d.id]) {
@@ -211,6 +223,169 @@
   window.WebSocket.CLOSING = 2;
   window.WebSocket.CLOSED = 3;
 
+  // 2b. Virtual @font-face CSS & FontFace proxy (avoids opaque-origin CORS/404 for DSH fonts)
+  var fontDataUrlCache = {};
+  var VIRTUAL_FONT_EXT_RE = /\.(ttf|otf|woff2?|eot)(?:[?#].*)?$/i;
+  var FONT_URL_RE = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+
+  function guessFontMime(pathStr) {
+    var lower = String(pathStr || "").toLowerCase().split("?")[0];
+    if (lower.endsWith(".woff2")) return "font/woff2";
+    if (lower.endsWith(".woff")) return "font/woff";
+    if (lower.endsWith(".otf")) return "font/otf";
+    return "font/ttf";
+  }
+
+  function bytesToBase64(bytes) {
+    var chunks = [];
+    var CHUNK = 8192;
+    for (var i = 0; i < bytes.length; i += CHUNK) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK)));
+    }
+    return btoa(chunks.join(""));
+  }
+
+  function toVirtualFontPath(rawUrl) {
+    var u = String(rawUrl || "").trim();
+    if (!u || u.indexOf("data:") === 0 || u.indexOf("blob:") === 0) return null;
+    if (/^https?:\/\//i.test(u) && u.indexOf("http://127.0.0.1") !== 0 && u.indexOf("http://localhost") !== 0) {
+      return null;
+    }
+    if (!VIRTUAL_FONT_EXT_RE.test(u)) return null;
+    var path = u;
+    if (/^https?:\/\//i.test(u)) {
+      try {
+        var parsed = new URL(u);
+        path = parsed.pathname + parsed.search;
+      } catch (_) {
+        return null;
+      }
+    }
+    path = path.replace(/^\/plugin-ui\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/?#]+/, "");
+    path = path.replace(/^\.\//, "");
+    if (!path) return null;
+    if (path.charAt(0) !== "/") path = "/" + path;
+    return path;
+  }
+
+  function fetchFontAsDataUrl(vPath) {
+    if (fontDataUrlCache[vPath]) {
+      return Promise.resolve(fontDataUrlCache[vPath]);
+    }
+    return window.fetch(vPath)
+      .then(function (resp) {
+        if (!resp || !resp.ok) return null;
+        var ct = (resp.headers && resp.headers.get && resp.headers.get("content-type")) || guessFontMime(vPath);
+        if (ct.indexOf("application/octet-stream") === 0) ct = guessFontMime(vPath);
+        return resp.arrayBuffer().then(function (buf) {
+          if (!buf || !buf.byteLength) return null;
+          var dataUrl = "data:" + ct + ";base64," + bytesToBase64(new Uint8Array(buf));
+          fontDataUrlCache[vPath] = dataUrl;
+          return dataUrl;
+        });
+      })
+      .catch(function () { return null; });
+  }
+
+  function rewriteVirtualFontStyle(styleEl) {
+    if (!styleEl || styleEl.tagName !== "STYLE") return;
+    var rawCss = styleEl.textContent || "";
+    if (rawCss.indexOf("@font-face") === -1) return;
+    var found = [];
+    var sanitized = rawCss.replace(FONT_URL_RE, function (match, _q, rawUrl) {
+      var vPath = toVirtualFontPath(rawUrl);
+      if (!vPath) return match;
+      if (fontDataUrlCache[vPath]) {
+        return 'url("' + fontDataUrlCache[vPath] + '")';
+      }
+      var token = "__TOBI_DSH_FONT_" + found.length + "__";
+      found.push({ token: token, vPath: vPath });
+      return 'local("' + token + '")';
+    });
+    if (sanitized !== rawCss) {
+      styleEl.textContent = sanitized;
+    }
+    if (!found.length) return;
+    Promise.all(found.map(function (item) {
+      return fetchFontAsDataUrl(item.vPath).then(function (dataUrl) {
+        return { token: item.token, dataUrl: dataUrl };
+      });
+    })).then(function (results) {
+      var updated = styleEl.textContent || "";
+      var changed = false;
+      for (var i = 0; i < results.length; i += 1) {
+        if (results[i].dataUrl) {
+          updated = updated.replace('local("' + results[i].token + '")', 'url("' + results[i].dataUrl + '")');
+          changed = true;
+        }
+      }
+      if (changed) styleEl.textContent = updated;
+    });
+  }
+
+  // Intercept <style> insertion synchronously before the browser fires a 404/CORS font request
+  if (typeof Node !== "undefined" && Node.prototype) {
+    var origAppendChild = Node.prototype.appendChild;
+    var origInsertBefore = Node.prototype.insertBefore;
+    Node.prototype.appendChild = function (child) {
+      if (child && child.tagName === "STYLE") rewriteVirtualFontStyle(child);
+      return origAppendChild.call(this, child);
+    };
+    Node.prototype.insertBefore = function (child, ref) {
+      if (child && child.tagName === "STYLE") rewriteVirtualFontStyle(child, ref);
+      return origInsertBefore.call(this, child, ref);
+    };
+  }
+
+  // Also observe textContent mutations on already-mounted <style> tags
+  if (typeof MutationObserver !== "undefined" && document.documentElement) {
+    new MutationObserver(function (mutations) {
+      for (var i = 0; i < mutations.length; i += 1) {
+        var m = mutations[i];
+        if (m.target && m.target.tagName === "STYLE") {
+          rewriteVirtualFontStyle(m.target);
+        } else if (m.addedNodes) {
+          for (var j = 0; j < m.addedNodes.length; j += 1) {
+            if (m.addedNodes[j] && m.addedNodes[j].tagName === "STYLE") {
+              rewriteVirtualFontStyle(m.addedNodes[j]);
+            }
+          }
+        }
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  }
+
+  // Also proxy JS new FontFace(family, "url(...)") when pointing to a virtual DSH route
+  if (typeof window.FontFace === "function") {
+    var OrigFontFace = window.FontFace;
+    window.FontFace = function VirtualFontFace(family, source, descriptors) {
+      if (typeof source === "string") {
+        var matchedPath = null;
+        source.replace(FONT_URL_RE, function (_m, _q, rawUrl) {
+          if (!matchedPath) matchedPath = toVirtualFontPath(rawUrl);
+          return _m;
+        });
+        if (matchedPath) {
+          var placeholder = new OrigFontFace(family, 'local("__TOBI_DSH_FONT_PENDING__")', descriptors);
+          var origLoad = placeholder.load.bind(placeholder);
+          placeholder.load = function () {
+            return fetchFontAsDataUrl(matchedPath).then(function (dataUrl) {
+              if (!dataUrl) return origLoad();
+              var realFace = new OrigFontFace(family, 'url("' + dataUrl + '")', descriptors);
+              return realFace.load().then(function (loaded) {
+                try { if (document.fonts) document.fonts.add(loaded); } catch (_) {}
+                return loaded;
+              });
+            });
+          };
+          return placeholder;
+        }
+      }
+      return new OrigFontFace(family, source, descriptors);
+    };
+    window.FontFace.prototype = OrigFontFace.prototype;
+  }
+
   // 3. Real Preact-backed virtual require() + window.__ModuleLoader__
   var reactImpl = window.preactCompat || {
     createElement: function () { return null; },
@@ -259,11 +434,15 @@
 
   function loadExternalScript(src) {
     return new Promise(function (resolve, reject) {
+      var resolvedSrc = src;
+      if (latestAssetBaseUrl && typeof src === "string" && !/^https?:\/\//i.test(src) && src.indexOf("/") !== 0) {
+        resolvedSrc = latestAssetBaseUrl + src.replace(/^\.\//, "");
+      }
       var el = document.createElement("script");
-      el.src = src;
+      el.src = resolvedSrc;
       el.async = true;
       el.onload = function () { resolve(el); };
-      el.onerror = function () { reject(new Error("Failed to load staged client script: " + src)); };
+      el.onerror = function () { reject(new Error("Failed to load staged client script: " + resolvedSrc)); };
       document.head.appendChild(el);
     });
   }
