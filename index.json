@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-19T14:58:16Z",
+  "updated_at": "2026-12-19T15:05:00Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
@@ -135,19 +135,19 @@
         "sandbox"
       ],
       "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/dsh-compat",
-      "latest": "0.5.36",
+      "latest": "0.5.37",
       "versions": {
-        "0.5.36": {
+        "0.5.37": {
           "plugin_api": "1",
           "tier": "stable",
           "python_requires": ">=3.11",
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "08e1a14115f77155e4117b660a40ef484d199352",
+            "commit": "23c573f2f81df48b8e2ad76e578a9e8d3711c9bf",
             "subdir": "plugins/dsh-compat"
           },
-          "sha256_manifest": "ab92f5ecf6bd7c43abf8a4807b86adcdf392af0cd535c29440c916473447271d",
+          "sha256_manifest": "0464620f9681e3995842bf1aab1b13578ba8ba612382938f6c6e77a2b551333a",
           "permissions": {
             "fs_read": true,
             "fs_write": true,
