@@ -59,6 +59,7 @@ class DshBridgeManager:
         self._node_version: str | None = None
         self._node_path: str | None = None
         self._restored_once = False
+        self._restore_lock = asyncio.Lock()
         self._install_jobs: dict[str, dict[str, Any]] = {}
         self._proxy_blobs: dict[str, str] = {}
 
@@ -519,32 +520,33 @@ class DshBridgeManager:
         explicit_secret: str | None = None,
         timeout: float = 30.0,
     ) -> None:
-        """Auto-restore previously enabled trusted bundles once after a host restart."""
-        if self._restored_once:
-            return
-        self._restored_once = True
-        for rec in self._registry.all_records():
-            if not rec.get("enabled") or not rec.get("trusted"):
-                continue
-            comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
-            if comps and not any(bool(c.get("enabled", True)) for c in comps.values()):
-                continue
-            src = str(rec.get("source_path") or "")
-            if not src or not Path(src).exists():
-                continue
-            try:
-                await self.load_bundle(
-                    src,
-                    pinned_abi=pinned_abi,
-                    require_trust_pin=require_trust_pin,
-                    node_executable=node_executable,
-                    allowlisted_env_keys=allowlisted_env_keys,
-                    explicit_secret=explicit_secret,
-                    timeout=timeout,
-                )
-            except Exception:
-                # Never fail status/list on a stale or tampered persisted bundle.
-                continue
+        """Auto-restore previously enabled trusted bundles once after a host/worker restart."""
+        async with self._restore_lock:
+            if self._restored_once and self.is_running:
+                return
+            self._restored_once = True
+            for rec in self._registry.all_records():
+                if not rec.get("enabled") or not rec.get("trusted"):
+                    continue
+                comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+                if comps and not any(bool(c.get("enabled", True)) for c in comps.values()):
+                    continue
+                src = str(rec.get("source_path") or "")
+                if not src or not Path(src).exists():
+                    continue
+                try:
+                    await self.load_bundle(
+                        src,
+                        pinned_abi=pinned_abi,
+                        require_trust_pin=require_trust_pin,
+                        node_executable=node_executable,
+                        allowlisted_env_keys=allowlisted_env_keys,
+                        explicit_secret=explicit_secret,
+                        timeout=timeout,
+                    )
+                except Exception:
+                    # Never fail status/list on a stale or tampered persisted bundle.
+                    continue
 
     async def get_registry_state(
         self,

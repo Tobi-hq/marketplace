@@ -276,7 +276,12 @@
         var runningCount = Number(b.running_count || 0);
         var totalTools = Number(b.total_tools || 0);
         var statusCls = runningCount > 0 ? "running" : "";
-        var statusTxt = runningCount > 0 ? "运行中 · " + totalTools + " 工具" : "已停用";
+        var statusTxt =
+          runningCount > 0
+            ? "运行中 · " + totalTools + " 工具"
+            : enabled
+              ? "已启用（恢复中…）"
+              : "已停用";
         return (
           '<div class="plugin-row">' +
           '<div class="plugin-row-main" data-open-detail="' + esc(b.source_path) + '">' +
