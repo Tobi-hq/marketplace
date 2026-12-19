@@ -77,6 +77,15 @@ DEFAULT_TAGS: dict[str, list[str]] = {
         "pty",
         "port-forward",
     ],
+    "tobi-official/dsh-compat": [
+        "dsh",
+        "deepseek",
+        "deepseek-harness",
+        "cordis",
+        "bridge",
+        "compat",
+        "sandbox",
+    ],
 }
 
 

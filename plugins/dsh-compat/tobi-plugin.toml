@@ -1,0 +1,71 @@
+[plugin]
+id = "tobi-official/dsh-compat"
+name = "DeepSeek Harness (dsh) Sandboxed Bridge"
+version = "0.1.0"
+description = "Run pinned-ABI DeepSeek Harness (dsh) plugins inside an isolated subprocess with host env scrubbing, SHA-256 trust pinning, and Declarative UI translation."
+icon = "assets/dsh-logo.svg"
+license = "Apache-2.0"
+tier = "stable"
+plugin_api = "1"
+python_requires = ">=3.11"
+dependencies = ["tobi-plugin-sdk>=1.0,<2.0"]
+
+[capabilities.backend]
+entry = "tobi_plugin_dsh_compat.plugin:app"
+tools = ["dsh_list_plugins", "dsh_invoke_tool", "dsh_audit_bundle", "dsh_import_theme", "dsh_install_package"]
+commands = ["dsh"]
+rpc_namespace = "ext.tobi-official.dsh-compat"
+
+[[capabilities.frontend.declarative_views]]
+id = "dsh-bridge-panel"
+slot = "inspector_tab"
+title = "dsh Bridge"
+icon = "extension"
+
+[permissions]
+fs_read = true
+fs_write = true
+network_hosts = ["registry.npmjs.org"]
+spawn_subprocesses = true
+sandbox_exec = false
+rpc_read_thread = false
+rpc_write_thread = false
+kernel_in_process = false
+
+[settings.dsh_abi_version]
+type = "string"
+title = "Pinned dsh Manifest ABI"
+description = "Pinned DeepSeek Harness bundle manifestVersion accepted by this bridge."
+default = "1"
+
+[settings.require_trust_pin]
+type = "boolean"
+title = "Require SHA-256 Trust Pin"
+description = "Require explicit SHA-256 trust pinning (/dsh trust <path>) before loading external bundles."
+default = true
+
+[settings.node_executable]
+type = "string"
+title = "Node.js Executable Override"
+description = "Optional absolute path to a Node.js (>=20) binary. Leave empty to auto-discover from PATH."
+default = ""
+
+[settings.exec_timeout_seconds]
+type = "integer"
+title = "Tool Execution Timeout (seconds)"
+description = "Maximum seconds a bridged dsh tool invocation may run before cancellation."
+default = 30
+minimum = 1
+maximum = 300
+
+[settings.allowlisted_env_keys]
+type = "string"
+title = "Allowlisted Env Keys"
+description = "Optional comma-separated extra environment variable names explicitly forwarded to the isolated worker."
+default = ""
+
+[secrets.DSH_PLUGIN_SECRET]
+title = "Bridged dsh Plugin Secret"
+description = "Optional allowlisted secret explicitly forwarded to bridged dsh plugins as DSH_PLUGIN_SECRET."
+required = false
+env_hint = "DSH_PLUGIN_SECRET"
