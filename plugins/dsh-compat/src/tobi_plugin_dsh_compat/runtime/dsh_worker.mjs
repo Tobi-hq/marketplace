@@ -680,6 +680,8 @@ async function handleInvokeTool(params) {
     agent: {
       id: "tobi-dsh-bridge",
       sessionId: sid,
+      session: sessionObj,
+      cwd: workDir,
     },
     toolName,
     pluginId: matchedPlugin.id,
