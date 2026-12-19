@@ -817,6 +817,20 @@ async function handleHttpProxy(params) {
     once(ev, fn) {
       return req.on(ev, fn);
     },
+    off(ev, fn) {
+      const arr = reqListeners.get(ev);
+      if (arr) {
+        const idx = arr.indexOf(fn);
+        if (idx >= 0) arr.splice(idx, 1);
+      }
+      return req;
+    },
+    removeListener(ev, fn) {
+      return req.off(ev, fn);
+    },
+    addListener(ev, fn) {
+      return req.on(ev, fn);
+    },
     destroy() {},
     async *[Symbol.asyncIterator]() {
       if (bodyBuf.length > 0) yield bodyBuf;
@@ -878,6 +892,21 @@ async function handleHttpProxy(params) {
     },
     on() {
       return res;
+    },
+    once() {
+      return res;
+    },
+    off() {
+      return res;
+    },
+    addListener() {
+      return res;
+    },
+    removeListener() {
+      return res;
+    },
+    emit() {
+      return false;
     },
   };
 
