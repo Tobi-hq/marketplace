@@ -644,6 +644,16 @@ async def rpc_http_proxy(ctx: RpcContext, params: dict[str, Any]) -> dict[str, A
     )
 
 
+@app.rpc("http_proxy_chunk")
+async def rpc_http_proxy_chunk(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    del ctx
+    return manager.read_http_proxy_chunk(
+        str(params.get("blob_id") or ""),
+        offset=int(params.get("offset") or 0),
+        length=int(params.get("length") or 36_000),
+    )
+
+
 @app.rpc("client_entries")
 async def rpc_client_entries(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     del params

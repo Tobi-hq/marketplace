@@ -60,6 +60,7 @@ class DshBridgeManager:
         self._node_path: str | None = None
         self._restored_once = False
         self._install_jobs: dict[str, dict[str, Any]] = {}
+        self._proxy_blobs: dict[str, str] = {}
 
     @property
     def trusted_pins(self) -> dict[str, str]:
@@ -804,13 +805,47 @@ class DshBridgeManager:
             },
             timeout=timeout,
         )
-        # Keep single JSON-RPC response well below 64KB StreamReader ceiling.
+        # Keep each JSON-RPC frame safely below 64KB StreamReader ceiling;
+        # spill larger payloads (e.g. .webm/.png animations) into chunked retrieval.
         raw_body = str(res.get("body") or "")
-        if len(raw_body) > 40_000:
+        chunk_limit = 36_000
+        if len(raw_body) > chunk_limit:
+            blob_id = uuid.uuid4().hex[:12]
+            if len(self._proxy_blobs) >= 64:
+                oldest = next(iter(self._proxy_blobs))
+                self._proxy_blobs.pop(oldest, None)
+            self._proxy_blobs[blob_id] = raw_body
             res = dict(res)
-            res["body"] = raw_body[:40_000]
-            res["truncated"] = True
+            res["body"] = raw_body[:chunk_limit]
+            res["blob_id"] = blob_id
+            res["total_len"] = len(raw_body)
+            res["next_offset"] = chunk_limit
         return res
+
+    def read_http_proxy_chunk(
+        self,
+        blob_id: str,
+        *,
+        offset: int = 0,
+        length: int = 36_000,
+    ) -> dict[str, Any]:
+        raw = self._proxy_blobs.get(str(blob_id or ""))
+        if raw is None:
+            raise KeyError(f"Proxy blob expired or not found: {blob_id}")
+        safe_off = max(0, min(int(offset), len(raw)))
+        safe_len = max(1, min(int(length), 36_000))
+        chunk = raw[safe_off : safe_off + safe_len]
+        next_off = safe_off + len(chunk)
+        eof = next_off >= len(raw)
+        if eof:
+            self._proxy_blobs.pop(blob_id, None)
+        return {
+            "ok": True,
+            "chunk": chunk,
+            "next_offset": next_off,
+            "total_len": len(raw),
+            "eof": eof,
+        }
 
     async def dispatch_lifecycle_event(
         self,

@@ -147,6 +147,18 @@
     }
     var proxied = await callPluginRpc("http_proxy", { method: method, path: path, headers: headers, body: body });
     var respBody = proxied.body || "";
+    if (proxied.blob_id && proxied.total_len && respBody.length < proxied.total_len) {
+      var parts = [respBody];
+      var off = proxied.next_offset || respBody.length;
+      while (off < proxied.total_len) {
+        var ch = await callPluginRpc("http_proxy_chunk", { blob_id: proxied.blob_id, offset: off }, 15000);
+        if (!ch || !ch.chunk) break;
+        parts.push(ch.chunk);
+        off = ch.next_offset || (off + ch.chunk.length);
+        if (ch.eof) break;
+      }
+      respBody = parts.join("");
+    }
     if (proxied.is_base64 && respBody) {
       var bin = atob(respBody);
       var bytes = new Uint8Array(bin.length);
