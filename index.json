@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-19T03:42:33Z",
+  "updated_at": "2026-12-19T05:41:20Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
@@ -31,7 +31,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "d133dcf5bf02ff0b9b571cb70a9d1d324cb247f1",
+            "commit": "b357be77b491daf684f10b206f8c5b72843fc269",
             "subdir": "plugins/chatgpt-subscription"
           },
           "sha256_manifest": "ef02e0a23068512ead09550ee6b2f6fb349b62f107d21fc801176446d6b5298c",
@@ -115,6 +115,98 @@
       "icon": "assets/chatgpt-logo.svg"
     },
     {
+      "id": "tobi-official/dsh-compat",
+      "name": "DeepSeek Harness (dsh) Sandboxed Bridge",
+      "publisher": "tobi-official",
+      "summary": "Run pinned-ABI DeepSeek Harness (dsh) plugins inside an isolated subprocess with host env scrubbing, SHA-256 trust pinning, and Declarative UI translation.",
+      "license": "Apache-2.0",
+      "trust_tier": "official",
+      "capabilities": [
+        "backend",
+        "frontend"
+      ],
+      "tags": [
+        "dsh",
+        "deepseek",
+        "deepseek-harness",
+        "cordis",
+        "bridge",
+        "compat",
+        "sandbox"
+      ],
+      "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/dsh-compat",
+      "latest": "0.1.0",
+      "versions": {
+        "0.1.0": {
+          "plugin_api": "1",
+          "tier": "stable",
+          "python_requires": ">=3.11",
+          "source": {
+            "kind": "git",
+            "url": "https://github.com/Tobi-hq/marketplace.git",
+            "commit": "b357be77b491daf684f10b206f8c5b72843fc269",
+            "subdir": "plugins/dsh-compat"
+          },
+          "sha256_manifest": "037ad008763396266b75fc760a1431164f973e74b6b5f009788fece04598f8a9",
+          "permissions": {
+            "fs_read": true,
+            "fs_write": true,
+            "network_hosts": [
+              "registry.npmjs.org"
+            ],
+            "spawn_subprocesses": true,
+            "sandbox_exec": false,
+            "rpc_read_thread": false,
+            "rpc_write_thread": false,
+            "kernel_in_process": false
+          },
+          "settings": {
+            "dsh_abi_version": {
+              "type": "string",
+              "title": "Pinned dsh Manifest ABI",
+              "description": "Pinned DeepSeek Harness bundle manifestVersion accepted by this bridge.",
+              "default": "1"
+            },
+            "require_trust_pin": {
+              "type": "boolean",
+              "title": "Require SHA-256 Trust Pin",
+              "description": "Require explicit SHA-256 trust pinning (/dsh trust <path>) before loading external bundles.",
+              "default": true
+            },
+            "node_executable": {
+              "type": "string",
+              "title": "Node.js Executable Override",
+              "description": "Optional absolute path to a Node.js (>=20) binary. Leave empty to auto-discover from PATH.",
+              "default": ""
+            },
+            "exec_timeout_seconds": {
+              "type": "integer",
+              "title": "Tool Execution Timeout (seconds)",
+              "description": "Maximum seconds a bridged dsh tool invocation may run before cancellation.",
+              "default": 30,
+              "minimum": 1,
+              "maximum": 300
+            },
+            "allowlisted_env_keys": {
+              "type": "string",
+              "title": "Allowlisted Env Keys",
+              "description": "Optional comma-separated extra environment variable names explicitly forwarded to the isolated worker.",
+              "default": ""
+            }
+          },
+          "secrets": {
+            "DSH_PLUGIN_SECRET": {
+              "title": "Bridged dsh Plugin Secret",
+              "description": "Optional allowlisted secret explicitly forwarded to bridged dsh plugins as DSH_PLUGIN_SECRET.",
+              "required": false,
+              "env_hint": "DSH_PLUGIN_SECRET"
+            }
+          }
+        }
+      },
+      "icon": "assets/dsh-logo.svg"
+    },
+    {
       "id": "tobi-official/instaade",
       "name": "InstaADE · InstaBox",
       "publisher": "tobi-official",
@@ -144,7 +236,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "827ad32b6798e8647c11bd59f1860bd0b66a659c",
+            "commit": "b357be77b491daf684f10b206f8c5b72843fc269",
             "subdir": "plugins/instaade"
           },
           "sha256_manifest": "f66bbea2e842d77bebdb89af96e6a91bcd4d8d4a362e6f85713db106b9b0e803",
@@ -214,7 +306,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "9155eaed0d6bef0acf52fa755933ae1a1013afdd",
+            "commit": "b357be77b491daf684f10b206f8c5b72843fc269",
             "subdir": "plugins/web-search"
           },
           "sha256_manifest": "1e8a917f40c5ef60cbdd5a62c13e36e07898789535b2d0b1332e946c66d3fa71",
