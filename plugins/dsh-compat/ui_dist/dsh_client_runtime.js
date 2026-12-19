@@ -655,6 +655,12 @@
       },
     };
 
+    var uiConversationService = {
+      events: {
+        register: function () { return function () {}; },
+      },
+    };
+
     var composerService = {
       insert: function (text, mode) {
         if (text != null) postToHost({ type: "tobi:composer:insert", text: String(text), mode: mode || "append" });
@@ -675,6 +681,7 @@
     services.shortcuts = shortcutsService;
     services.sessions = sessionsService;
     services.uiWorkspace = uiWorkspaceService;
+    services.uiConversation = uiConversationService;
     services.composer = composerService;
     services.attachments = composerService;
     // Tobi's dsh Bridge console natively renders declarative config forms; advertise configForms
@@ -690,6 +697,7 @@
       shortcuts: shortcutsService,
       sessions: sessionsService,
       uiWorkspace: uiWorkspaceService,
+      uiConversation: uiConversationService,
       composer: composerService,
       configForms: services.configForms,
       sidebarRightTabs: sidebarRightTabsService,
