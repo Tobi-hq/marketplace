@@ -181,10 +181,12 @@
         }
         if (parseFloat(st.opacity || "1") <= 0.02) continue;
 
-        var x = Math.max(0, Math.floor(rect.left - SHADOW_PAD));
-        var y = Math.max(0, Math.floor(rect.top - SHADOW_PAD));
-        var right = Math.min(vw > 0 ? vw : rect.right + SHADOW_PAD, Math.ceil(rect.right + SHADOW_PAD));
-        var bottom = Math.min(vh > 0 ? vh : rect.bottom + SHADOW_PAD, Math.ceil(rect.bottom + SHADOW_PAD));
+        var hasShadow = Boolean(st.boxShadow && st.boxShadow !== "none");
+        var pad = hasShadow ? 24 : 4;
+        var x = Math.max(0, Math.floor(rect.left - pad));
+        var y = Math.max(0, Math.floor(rect.top - pad));
+        var right = Math.min(vw > 0 ? vw : rect.right + pad, Math.ceil(rect.right + pad));
+        var bottom = Math.min(vh > 0 ? vh : rect.bottom + pad, Math.ceil(rect.bottom + pad));
         addRect(x, y, right - x, bottom - y);
         // Also visit children in case a visible widget has overflow/absolute children (e.g. speech bubble above pet)
         if (el.children && el.children.length > 0 && depth < 6) {
