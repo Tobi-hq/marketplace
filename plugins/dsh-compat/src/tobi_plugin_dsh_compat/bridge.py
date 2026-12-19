@@ -867,12 +867,19 @@ class DshBridgeManager:
         return routes if isinstance(routes, list) else []
 
     def _staged_client_dir(self) -> Path | None:
-        ui_dist = Path(__file__).resolve().parents[2] / "ui_dist"
-        if not ui_dist.is_dir():
-            return None
-        staged = ui_dist / "staged"
-        staged.mkdir(parents=True, exist_ok=True)
-        return staged
+        candidates: list[Path] = [Path(__file__).resolve().parents[2] / "ui_dist"]
+        plugins_root = Path.home() / ".tobi" / "plugins"
+        if plugins_root.is_dir():
+            for p in plugins_root.glob("*dsh-compat*/ui_dist"):
+                candidates.append(p)
+            for p in plugins_root.glob("tobi-official/dsh-compat/ui_dist"):
+                candidates.append(p)
+        for ui_dist in candidates:
+            if ui_dist.is_dir():
+                staged = ui_dist / "staged"
+                staged.mkdir(parents=True, exist_ok=True)
+                return staged
+        return None
 
     def list_client_entries(self) -> list[dict[str, Any]]:
         """Discover and stage ``./client`` WebView bundles for trusted, enabled dsh plugins."""
