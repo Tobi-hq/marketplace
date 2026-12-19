@@ -100,6 +100,16 @@ function createCordisContext(pluginState) {
         if (idx >= 0) webServerRoutes.splice(idx, 1);
       });
     },
+    registerPrefix(routePath, handler) {
+      return webServerService.registerRoute({ kind: "prefix", path: routePath, handler });
+    },
+    registerExact(routePath, handler) {
+      return webServerService.registerRoute({ kind: "exact", path: routePath, handler });
+    },
+    registerUpgrade(_routePath, _handler) {
+      // Sandboxed virtual HTTP proxy intentionally does not expose raw WebSocket upgrades
+      return addDisposer(() => {});
+    },
   };
 
   const toolsService = {
