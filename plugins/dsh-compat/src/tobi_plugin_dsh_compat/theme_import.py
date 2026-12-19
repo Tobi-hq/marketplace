@@ -9,6 +9,7 @@ Security invariant:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -344,29 +345,117 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, str, dict[str, dict[str
     return slug_base, theme_name, description, modes
 
 
-_EMBEDDED_IMAGE_RE = re.compile(
-    rb"data:image/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]{20000,16000000})"
+_EMBEDDED_MEDIA_RE = re.compile(
+    rb"data:(image/(?:png|jpeg|jpg|webp)|video/(?:mp4|webm));base64,([A-Za-z0-9+/=]{20000,68000000})"
 )
+_LABEL_HINT_RE = re.compile(r"""["']id["']\s*:\s*["']([^"'\n]{2,90})["']""")
+_CONST_HINT_RE = re.compile(r"""\b(?:const|let|var)\s+([A-Za-z0-9_]{3,40})\s*=""")
+_MP4_BRANDS = frozenset({b"isom", b"iso2", b"mp41", b"mp42", b"avc1", b"M4V ", b"qt  "})
+_AVIF_BRANDS = frozenset({b"avif", b"avis", b"mif1", b"msf1"})
+_SKIP_ASSET_KEYWORDS = (
+    "avatar",
+    "icon",
+    "logo",
+    "portrait",
+    "sticker",
+    "cursor",
+    "thumb",
+    "badge",
+    "preview",
+    "screenshot",
+    "peek",
+    "ring",
+    "stamp",
+    "intro",
+)
+_MAX_WALLPAPER_BYTES = 48 * 1024 * 1024
+_MAX_WALLPAPERS_PER_THEME = 12
+
+
+def _has_valid_wallpaper_magic(data: bytes) -> bool:
+    if len(data) < 12:
+        return False
+    if data[:8] == b"\x89PNG\r\n\x1a\n" or data[:3] == b"\xff\xd8\xff":
+        return True
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return True
+    if data[4:8] == b"ftyp" and data[8:12] in (_AVIF_BRANDS | _MP4_BRANDS):
+        return True
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return True
+    return False
 
 
 def _find_local_wallpaper(target: Path) -> Path | None:
     pkg_dir = target if target.is_dir() else target.parent
     for rel in _WALLPAPER_CANDIDATE_NAMES:
         cand = pkg_dir / rel
-        if cand.is_file() and cand.stat().st_size <= 12 * 1024 * 1024:
+        if cand.is_file() and cand.stat().st_size <= _MAX_WALLPAPER_BYTES:
             return cand
     return None
 
 
-def _extract_embedded_wallpaper(target: Path, mode: str) -> tuple[str, bytes] | None:
-    """Statically extract an inline ``data:image/...;base64,`` wallpaper from JS (zero JS exec)."""
+def _find_all_local_wallpapers(target: Path) -> list[tuple[str, Path]]:
+    """Collect local image/video wallpapers from standard locations without executing JS."""
+    pkg_dir = target if target.is_dir() else target.parent
+    found: list[tuple[int, str, Path]] = []
+    seen: set[Path] = set()
+
+    for idx, rel in enumerate(_WALLPAPER_CANDIDATE_NAMES):
+        cand = (pkg_dir / rel).resolve()
+        if cand in seen or not cand.is_file():
+            continue
+        size = cand.stat().st_size
+        if size < 16 * 1024 or size > _MAX_WALLPAPER_BYTES:
+            continue
+        with cand.open("rb") as fh:
+            if not _has_valid_wallpaper_magic(fh.read(16)):
+                continue
+        seen.add(cand)
+        found.append((100 - idx, cand.name, cand))
+
+    # Also scan assets/ or wallpapers/ subdirectories for multi-wallpaper packs
+    for sub_name in ("wallpapers", "assets/wallpapers", "assets"):
+        sub = pkg_dir / sub_name
+        if not sub.is_dir():
+            continue
+        for cand in sorted(sub.iterdir()):
+            if not cand.is_file():
+                continue
+            resolved = cand.resolve()
+            if resolved in seen:
+                continue
+            if cand.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".avif", ".mp4", ".webm"}:
+                continue
+            low = cand.name.lower()
+            if any(bad in low for bad in _SKIP_ASSET_KEYWORDS):
+                continue
+            size = cand.stat().st_size
+            if size < 24 * 1024 or size > _MAX_WALLPAPER_BYTES:
+                continue
+            with cand.open("rb") as fh:
+                if not _has_valid_wallpaper_magic(fh.read(16)):
+                    continue
+            seen.add(resolved)
+            score = 50 if any(k in low for k in ("wallpaper", "background", "bg", "cover")) else 20
+            found.append((score, cand.name, resolved))
+
+    found.sort(key=lambda item: (-item[0], item[1]))
+    return [(label, path) for _, label, path in found[:_MAX_WALLPAPERS_PER_THEME]]
+
+
+def _extract_all_embedded_wallpapers(
+    target: Path, mode: str
+) -> list[tuple[str, str, bytes]]:
+    """Statically extract all inline ``data:(image|video)/...;base64,`` wallpapers (zero JS exec)."""
     pkg_dir = target if target.is_dir() else target.parent
     js_cands = [
         pkg_dir / "client.js",
         pkg_dir / "lib" / "client.js",
         pkg_dir / "dist" / "client.js",
     ]
-    best: tuple[int, str, bytes] | None = None
+    candidates: list[tuple[int, str, str, bytes]] = []
+    seen_hashes: set[str] = set()
     want_dark = mode == "dark"
 
     for js_cand in js_cands:
@@ -376,14 +465,16 @@ def _extract_embedded_wallpaper(target: Path, mode: str) -> tuple[str, bytes] | 
             raw = js_cand.read_bytes()
         except OSError:
             continue
-        for m in _EMBEDDED_IMAGE_RE.finditer(raw):
-            ext = m.group(1).decode("ascii").lower()
+        for m in _EMBEDDED_MEDIA_RE.finditer(raw):
+            mime = m.group(1).decode("ascii").lower()
+            ext = mime.split("/", 1)[1]
             if ext == "jpeg":
                 ext = "jpg"
-            prefix = raw[max(0, m.start() - 120) : m.start()].decode("utf-8", errors="ignore").lower()
-            # Skip obvious non-wallpaper sprites (avatars, icons, portraits, logos)
-            if any(bad in prefix for bad in ("avatar", "icon", "logo", "portrait", "sticker", "cursor")):
+            prefix_raw = raw[max(0, m.start() - 160) : m.start()].decode("utf-8", errors="ignore")
+            prefix = prefix_raw.lower()
+            if any(bad in prefix for bad in _SKIP_ASSET_KEYWORDS):
                 continue
+
             score = 10
             if "default_wallpaper" in prefix or "default-wallpaper" in prefix:
                 score += 60
@@ -398,30 +489,41 @@ def _extract_embedded_wallpaper(target: Path, mode: str) -> tuple[str, bytes] | 
             elif not want_dark and ("light" in prefix or "day" in prefix):
                 score += 25
             elif want_dark and ("light" in prefix or "day" in prefix):
-                score -= 20
+                # Skip opposite-mode explicit wallpaper when importing a mode-specific variant
+                continue
             elif not want_dark and ("dark" in prefix or "night" in prefix):
-                score -= 20
+                continue
+            if mime.startswith("video/"):
+                # Keep video wallpapers slightly below primary static cover so default loads fast
+                score -= 5
 
-            if best is None or score > best[0]:
-                try:
-                    decoded = base64.b64decode(m.group(2), validate=False)
-                except Exception:
-                    continue
-                if len(decoded) < 16 * 1024 or len(decoded) > 12 * 1024 * 1024:
-                    continue
-                # Basic raster magic-byte check
-                if not (
-                    decoded.startswith(b"\x89PNG\r\n\x1a\n")
-                    or decoded.startswith(b"\xff\xd8\xff")
-                    or (decoded.startswith(b"RIFF") and decoded[8:12] == b"WEBP")
-                ):
-                    continue
-                best = (score, ext, decoded)
-        if best is not None:
+            try:
+                decoded = base64.b64decode(m.group(2), validate=False)
+            except Exception:
+                continue
+            if len(decoded) < 16 * 1024 or len(decoded) > _MAX_WALLPAPER_BYTES:
+                continue
+            if not _has_valid_wallpaper_magic(decoded[:16]):
+                continue
+            digest = hashlib.sha256(decoded).hexdigest()
+            if digest in seen_hashes:
+                continue
+            seen_hashes.add(digest)
+
+            label_m = _LABEL_HINT_RE.findall(prefix_raw)
+            const_m = _CONST_HINT_RE.findall(prefix_raw)
+            if label_m:
+                label = label_m[-1].strip()[:80]
+            elif const_m:
+                label = const_m[-1].strip()[:80]
+            else:
+                label = f"wallpaper-{len(candidates) + 1}.{ext}"
+            candidates.append((score, label, ext, decoded))
+        if candidates:
             break
-    if best is None:
-        return None
-    return best[1], best[2]
+
+    candidates.sort(key=lambda item: -item[0])
+    return [(label, ext, data) for _, label, ext, data in candidates[:_MAX_WALLPAPERS_PER_THEME]]
 
 
 def _slugify_theme_id(name: str) -> str:
@@ -655,35 +757,40 @@ def install_dsh_themes_to_user_dir(
             "description": t.description,
             "tokens": t.tokens,
         }
-        if t.wallpaper_source:
-            wp_src = Path(t.wallpaper_source)
-            if wp_src.is_file():
-                assets_dir = out_dir / "assets"
-                assets_dir.mkdir(parents=True, exist_ok=True)
-                wp_name = f"{slug}{wp_src.suffix.lower()}"
-                wp_dst = assets_dir / wp_name
-                shutil.copy2(wp_src, wp_dst)
-                payload["wallpaper"] = {
-                    "file": f"assets/{wp_name}",
-                    "opacity": 0.16,
-                    "blur": 6,
-                    "glass": True,
-                }
+        wallpaper_entries: list[dict[str, str]] = []
+        assets_dir = out_dir / "assets"
+        local_wps = _find_all_local_wallpapers(Path(t.source_path))
+        if local_wps:
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            for idx, (label, wp_src) in enumerate(local_wps):
+                wp_name = f"{slug}-{idx}{wp_src.suffix.lower()}" if len(local_wps) > 1 else f"{slug}{wp_src.suffix.lower()}"
+                shutil.copy2(wp_src, assets_dir / wp_name)
+                wallpaper_entries.append({"file": f"assets/{wp_name}", "label": label})
         else:
-            embedded = _extract_embedded_wallpaper(Path(t.source_path), t.appearance)
-            if embedded is not None:
-                wp_ext, wp_bytes = embedded
-                assets_dir = out_dir / "assets"
+            embedded_list = _extract_all_embedded_wallpapers(Path(t.source_path), t.appearance)
+            if embedded_list:
                 assets_dir.mkdir(parents=True, exist_ok=True)
-                wp_name = f"{slug}.{wp_ext}"
-                wp_dst = assets_dir / wp_name
-                wp_dst.write_bytes(wp_bytes)
-                payload["wallpaper"] = {
-                    "file": f"assets/{wp_name}",
-                    "opacity": 0.20 if t.appearance == "dark" else 0.16,
-                    "blur": 4,
-                    "glass": True,
-                }
+                for idx, (label, wp_ext, wp_bytes) in enumerate(embedded_list):
+                    wp_name = f"{slug}-{idx}.{wp_ext}" if len(embedded_list) > 1 else f"{slug}.{wp_ext}"
+                    (assets_dir / wp_name).write_bytes(wp_bytes)
+                    wallpaper_entries.append({"file": f"assets/{wp_name}", "label": label})
+
+        if wallpaper_entries:
+            wp_opacity = 0.22 if t.appearance == "dark" else 0.16
+            payload["wallpapers"] = wallpaper_entries
+            payload["active_wallpaper_index"] = 0
+            payload["rotation_mode"] = "fixed"
+            payload["rotation_minutes"] = 30
+            payload["opacity"] = wp_opacity
+            payload["blur"] = 4
+            payload["glass"] = True
+            # Legacy single-wallpaper mirror for older Tobi builds
+            payload["wallpaper"] = {
+                "file": wallpaper_entries[0]["file"],
+                "opacity": wp_opacity,
+                "blur": 4,
+                "glass": True,
+            }
         theme_file = out_dir / f"{slug}.json"
         theme_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         installed.append(t.model_copy(update={"id": slug, "installed_file": str(theme_file)}))
@@ -706,11 +813,20 @@ def remove_dsh_user_themes(
         if tf.is_file():
             try:
                 data = json.loads(tf.read_text(encoding="utf-8"))
-                wp = data.get("wallpaper") if isinstance(data, dict) else None
-                if isinstance(wp, dict) and isinstance(wp.get("file"), str):
-                    wp_path = (out_dir / wp["file"]).resolve()
-                    if wp_path.is_file() and str(wp_path).startswith(str(out_dir)):
-                        wp_path.unlink(missing_ok=True)
+                if isinstance(data, dict):
+                    files_to_clean: list[str] = []
+                    wp = data.get("wallpaper")
+                    if isinstance(wp, dict) and isinstance(wp.get("file"), str):
+                        files_to_clean.append(wp["file"])
+                    wps = data.get("wallpapers")
+                    if isinstance(wps, list):
+                        for item in wps:
+                            if isinstance(item, dict) and isinstance(item.get("file"), str):
+                                files_to_clean.append(item["file"])
+                    for rel_f in set(files_to_clean):
+                        wp_path = (out_dir / rel_f).resolve()
+                        if wp_path.is_file() and str(wp_path).startswith(str(out_dir)):
+                            wp_path.unlink(missing_ok=True)
             except Exception:
                 pass
             tf.unlink(missing_ok=True)
