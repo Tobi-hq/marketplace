@@ -93,7 +93,17 @@ function makeSchema(kind, extra = {}) {
   fn.deprecated = () => { fn.meta.deprecated = true; return fn; };
   fn.experimental = () => { fn.meta.experimental = true; return fn; };
   fn.computed = () => fn;
-  return fn;
+  fn.loose = () => proxy;
+  fn.strict = () => proxy;
+  const proxy = new Proxy(fn, {
+    get(target, prop, receiver) {
+      if (prop in target || typeof prop === "symbol" || prop === "then" || prop === "toJSON") {
+        return Reflect.get(target, prop, receiver);
+      }
+      return () => proxy;
+    },
+  });
+  return proxy;
 }
 
 const Schema = {
