@@ -340,7 +340,7 @@ async def dsh_command(ctx: CommandContext, args: str | dict[str, Any] = "") -> C
                 explicit_secret=cfg["explicit_secret"],
                 timeout=cfg["timeout"],
             )
-            loaded_ids = [item["plugin_id"] for item in res["loaded"]]
+            loaded_ids = [str(item.get("plugin_id") or "") for item in res.get("loaded", []) if isinstance(item, dict)]
             return CommandResult(
                 ok=True,
                 output=f"Loaded dsh plugins: {', '.join(loaded_ids)}",
@@ -458,8 +458,12 @@ async def rpc_load(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     return {
         "ok": True,
         "loaded": [
-            {"plugin_id": item["plugin_id"], "tools_count": len(item.get("tools", []))}
+            {
+                "plugin_id": str(item.get("plugin_id") or ""),
+                "tools_count": len(item.get("tools", [])),
+            }
             for item in res.get("loaded", [])
+            if isinstance(item, dict)
         ],
     }
 
@@ -749,7 +753,7 @@ class DshBridgePanelView:
                     explicit_secret=cfg["explicit_secret"],
                     timeout=cfg["timeout"],
                 )
-                loaded_ids = [item["plugin_id"] for item in res["loaded"]]
+                loaded_ids = [str(item.get("plugin_id") or "") for item in res.get("loaded", []) if isinstance(item, dict)]
                 self._last_notice = f"Trusted & loaded: {', '.join(loaded_ids)}"
                 self._last_notice_tone = "success"
                 effects.append(

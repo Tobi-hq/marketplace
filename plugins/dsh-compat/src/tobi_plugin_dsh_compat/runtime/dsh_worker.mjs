@@ -143,40 +143,102 @@ export default Schema;
 export { Schema };
 `;
 
+const HOME_PATHS_SHIM_SOURCE = `
+import os from "node:os";
+import path from "node:path";
+
+export function resolveDshHome() {
+  return path.join(os.homedir(), ".tobi", "dsh-bundles", ".dsh-home");
+}
+export const dshHome = resolveDshHome;
+export function dshDataDir(...parts) {
+  return path.join(resolveDshHome(), "data", ...parts);
+}
+export function dshCacheDir(...parts) {
+  return path.join(resolveDshHome(), "cache", ...parts);
+}
+export function dshConfigDir(...parts) {
+  return path.join(resolveDshHome(), "config", ...parts);
+}
+export function dshPluginDataDir(name, ...parts) {
+  return path.join(resolveDshHome(), "plugins", String(name || "default"), ...parts);
+}
+export default {
+  resolveDshHome,
+  dshHome,
+  dshDataDir,
+  dshCacheDir,
+  dshConfigDir,
+  dshPluginDataDir,
+};
+`;
+
+const CREDENTIALS_SHIM_SOURCE = `
+export function credentialRef(id, meta = {}) {
+  return { __type: "dsh_credential_ref", id: String(id || ""), ...meta };
+}
+export async function resolveCredential() {
+  return undefined;
+}
+export default { credentialRef, resolveCredential };
+`;
+
+const LLM_SHIM_SOURCE = `
+export const ReasoningEffortId = Object.freeze({
+  NONE: "none",
+  LOW: "low",
+  MEDIUM: "medium",
+  HIGH: "high",
+});
+export class BlockAssembler {
+  constructor() { this.blocks = []; }
+  push(chunk) { if (chunk != null) this.blocks.push(chunk); }
+  flush() { return this.blocks.slice(); }
+}
+export function createUserMessage(content, extra = {}) {
+  return { role: "user", content: content ?? "", ...extra };
+}
+export function createAssistantMessage(content, extra = {}) {
+  return { role: "assistant", content: content ?? "", ...extra };
+}
+export default {
+  BlockAssembler,
+  ReasoningEffortId,
+  createUserMessage,
+  createAssistantMessage,
+};
+`;
+
+const VIRTUAL_SHIMS = {
+  "@deepseek-ai/dsh-tools": { url: "dsh-shim://dsh-tools", source: DSH_TOOLS_SHIM_SOURCE },
+  "@deepseek-ai/cordis": { url: "dsh-shim://cordis", source: CORDIS_SHIM_SOURCE },
+  "@deepseek-ai/schemastery": { url: "dsh-shim://schemastery", source: SCHEMASTERY_SHIM_SOURCE },
+  "@deepseek-ai/dsh-home-paths": { url: "dsh-shim://dsh-home-paths", source: HOME_PATHS_SHIM_SOURCE },
+  "@deepseek-ai/dsh-credentials": { url: "dsh-shim://dsh-credentials", source: CREDENTIALS_SHIM_SOURCE },
+  "@deepseek-ai/dsh-llm": { url: "dsh-shim://dsh-llm", source: LLM_SHIM_SOURCE },
+};
+
+const VIRTUAL_SHIMS_BY_URL = Object.fromEntries(
+  Object.values(VIRTUAL_SHIMS).map((v) => [v.url, v.source])
+);
+
 if (typeof module.registerHooks === "function") {
   module.registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (
-        specifier === "@deepseek-ai/dsh-tools" ||
-        specifier === "@deepseek-ai/cordis" ||
-        specifier === "@deepseek-ai/schemastery"
-      ) {
+      const shim = VIRTUAL_SHIMS[specifier];
+      if (shim) {
         return {
-          url: `dsh-shim://${specifier.slice("@deepseek-ai/".length)}`,
+          url: shim.url,
           shortCircuit: true,
         };
       }
       return nextResolve(specifier, context);
     },
     load(url, context, nextLoad) {
-      if (url === "dsh-shim://dsh-tools") {
+      if (Object.prototype.hasOwnProperty.call(VIRTUAL_SHIMS_BY_URL, url)) {
         return {
           format: "module",
-          source: DSH_TOOLS_SHIM_SOURCE,
-          shortCircuit: true,
-        };
-      }
-      if (url === "dsh-shim://cordis") {
-        return {
-          format: "module",
-          source: CORDIS_SHIM_SOURCE,
-          shortCircuit: true,
-        };
-      }
-      if (url === "dsh-shim://schemastery") {
-        return {
-          format: "module",
-          source: SCHEMASTERY_SHIM_SOURCE,
+          source: VIRTUAL_SHIMS_BY_URL[url],
           shortCircuit: true,
         };
       }

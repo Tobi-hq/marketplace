@@ -747,6 +747,9 @@ class DshBridgeManager:
         for rec in self._registry.all_records():
             if not rec.get("enabled") or not rec.get("trusted"):
                 continue
+            comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+            if comps and not any(bool(c.get("enabled", True)) for c in comps.values()):
+                continue
             src = str(rec.get("source_path") or "")
             if not src or not Path(src).exists():
                 continue
@@ -870,6 +873,9 @@ class DshBridgeManager:
             raise FileNotFoundError(f"Component '{plugin_id}' not found in {source_path}")
         if not enabled:
             await self.unload_plugin(plugin_id, timeout=timeout)
+            comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+            if comps and not any(bool(c.get("enabled", True)) for c in comps.values()):
+                self._registry.set_enabled(rec["source_path"], False)
             return {"ok": True, "plugin_id": plugin_id, "enabled": False}
         spec = resolve_dsh_source(rec["source_path"], pinned_abi=pinned_abi)
         if require_trust_pin and self._trusted_pins.get(spec.source_path) != spec.sha256:
@@ -1057,6 +1063,9 @@ class DshBridgeManager:
 
         for rec in self._registry.all_records():
             if not rec.get("enabled") or not rec.get("trusted"):
+                continue
+            comps = rec.get("components") if isinstance(rec.get("components"), dict) else {}
+            if comps and not any(bool(c.get("enabled", True)) for c in comps.values()):
                 continue
             src = Path(str(rec.get("source_path") or ""))
             pkg_dir = src if src.is_dir() else src.parent

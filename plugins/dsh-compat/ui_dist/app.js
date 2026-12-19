@@ -431,7 +431,7 @@
       "</div>" +
       "</div>" +
       "</div>" +
-      '<div class="readme-card">' + renderMarkdownSafe(bundle.readme_markdown || bundle.description) + "</div>" +
+      '<div class="readme-card">' + renderMarkdownSafe((state.readmeCache && state.readmeCache[bundle.source_path]) || bundle.readme_markdown || bundle.description) + "</div>" +
       '<section class="section">' +
       '<div class="section-head"><h2>包含的组件</h2><span class="muted small">共 ' + comps.length + " 个 · " + runningCnt + " 运行中</span></div>" +
       compsHtml +
@@ -513,6 +513,10 @@
     renderDetail();
     callRpc("readme", { source_path: sourcePath })
       .then(function (res) {
+        if (res && res.readme_markdown) {
+          state.readmeCache = state.readmeCache || {};
+          state.readmeCache[sourcePath] = res.readme_markdown;
+        }
         if (state.selectedSourcePath !== sourcePath) return;
         var cardEl = $detailContent.querySelector(".readme-card");
         if (cardEl && res && res.readme_markdown) {
