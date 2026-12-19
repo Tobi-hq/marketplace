@@ -8,6 +8,7 @@ Security invariant:
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import shutil
@@ -343,6 +344,11 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, str, dict[str, dict[str
     return slug_base, theme_name, description, modes
 
 
+_EMBEDDED_IMAGE_RE = re.compile(
+    rb"data:image/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]{20000,16000000})"
+)
+
+
 def _find_local_wallpaper(target: Path) -> Path | None:
     pkg_dir = target if target.is_dir() else target.parent
     for rel in _WALLPAPER_CANDIDATE_NAMES:
@@ -350,6 +356,72 @@ def _find_local_wallpaper(target: Path) -> Path | None:
         if cand.is_file() and cand.stat().st_size <= 12 * 1024 * 1024:
             return cand
     return None
+
+
+def _extract_embedded_wallpaper(target: Path, mode: str) -> tuple[str, bytes] | None:
+    """Statically extract an inline ``data:image/...;base64,`` wallpaper from JS (zero JS exec)."""
+    pkg_dir = target if target.is_dir() else target.parent
+    js_cands = [
+        pkg_dir / "client.js",
+        pkg_dir / "lib" / "client.js",
+        pkg_dir / "dist" / "client.js",
+    ]
+    best: tuple[int, str, bytes] | None = None
+    want_dark = mode == "dark"
+
+    for js_cand in js_cands:
+        if not js_cand.is_file():
+            continue
+        try:
+            raw = js_cand.read_bytes()
+        except OSError:
+            continue
+        for m in _EMBEDDED_IMAGE_RE.finditer(raw):
+            ext = m.group(1).decode("ascii").lower()
+            if ext == "jpeg":
+                ext = "jpg"
+            prefix = raw[max(0, m.start() - 120) : m.start()].decode("utf-8", errors="ignore").lower()
+            # Skip obvious non-wallpaper sprites (avatars, icons, portraits, logos)
+            if any(bad in prefix for bad in ("avatar", "icon", "logo", "portrait", "sticker", "cursor")):
+                continue
+            score = 10
+            if "default_wallpaper" in prefix or "default-wallpaper" in prefix:
+                score += 60
+            elif "wallpaper" in prefix:
+                score += 45
+            elif "background" in prefix or "bg." in prefix or "-bg" in prefix or "_bg" in prefix:
+                score += 30
+            elif "cover" in prefix:
+                score += 20
+            if want_dark and ("dark" in prefix or "night" in prefix):
+                score += 25
+            elif not want_dark and ("light" in prefix or "day" in prefix):
+                score += 25
+            elif want_dark and ("light" in prefix or "day" in prefix):
+                score -= 20
+            elif not want_dark and ("dark" in prefix or "night" in prefix):
+                score -= 20
+
+            if best is None or score > best[0]:
+                try:
+                    decoded = base64.b64decode(m.group(2), validate=False)
+                except Exception:
+                    continue
+                if len(decoded) < 16 * 1024 or len(decoded) > 12 * 1024 * 1024:
+                    continue
+                # Basic raster magic-byte check
+                if not (
+                    decoded.startswith(b"\x89PNG\r\n\x1a\n")
+                    or decoded.startswith(b"\xff\xd8\xff")
+                    or (decoded.startswith(b"RIFF") and decoded[8:12] == b"WEBP")
+                ):
+                    continue
+                best = (score, ext, decoded)
+        if best is not None:
+            break
+    if best is None:
+        return None
+    return best[1], best[2]
 
 
 def _slugify_theme_id(name: str) -> str:
@@ -595,6 +667,21 @@ def install_dsh_themes_to_user_dir(
                     "file": f"assets/{wp_name}",
                     "opacity": 0.16,
                     "blur": 6,
+                    "glass": True,
+                }
+        else:
+            embedded = _extract_embedded_wallpaper(Path(t.source_path), t.appearance)
+            if embedded is not None:
+                wp_ext, wp_bytes = embedded
+                assets_dir = out_dir / "assets"
+                assets_dir.mkdir(parents=True, exist_ok=True)
+                wp_name = f"{slug}.{wp_ext}"
+                wp_dst = assets_dir / wp_name
+                wp_dst.write_bytes(wp_bytes)
+                payload["wallpaper"] = {
+                    "file": f"assets/{wp_name}",
+                    "opacity": 0.20 if t.appearance == "dark" else 0.16,
+                    "blur": 4,
                     "glass": True,
                 }
         theme_file = out_dir / f"{slug}.json"
