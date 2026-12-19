@@ -34,7 +34,7 @@ from .theme_import import import_dsh_theme
 app = PluginApp(
     plugin_id="tobi-official/dsh-compat",
     name="DeepSeek Harness (dsh) Sandboxed Bridge",
-    version="0.4.4",
+    version="0.5.4",
 )
 
 manager = DshBridgeManager()
@@ -47,6 +47,7 @@ def _parse_allowlisted_env(raw: Any) -> tuple[str, ...]:
 
 
 def _extract_settings(ctx: Any) -> dict[str, Any]:
+    manager.set_bridge_deepseek_api_key(ctx.get_secret("DSH_BRIDGE_DEEPSEEK_API_KEY"))
     return {
         "pinned_abi": str(ctx.get_setting("dsh_abi_version", "1")),
         "require_trust_pin": bool(ctx.get_setting("require_trust_pin", True)),

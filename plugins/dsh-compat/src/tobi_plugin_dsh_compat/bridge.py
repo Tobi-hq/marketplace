@@ -62,6 +62,11 @@ class DshBridgeManager:
         self._restore_lock = asyncio.Lock()
         self._install_jobs: dict[str, dict[str, Any]] = {}
         self._proxy_blobs: dict[str, str] = {}
+        self._bridge_deepseek_api_key: str | None = None
+
+    def set_bridge_deepseek_api_key(self, key: str | None) -> None:
+        cleaned = str(key).strip() if key else None
+        self._bridge_deepseek_api_key = cleaned or None
 
     @property
     def trusted_pins(self) -> dict[str, str]:
@@ -372,6 +377,7 @@ class DshBridgeManager:
             allowlisted_keys=allowlisted_env_keys,
             explicit_secret=explicit_secret,
             extra_path_dir=str(Path(node_bin).parent),
+            bridge_deepseek_api_key=self._bridge_deepseek_api_key,
         )
 
         creationflags = 0

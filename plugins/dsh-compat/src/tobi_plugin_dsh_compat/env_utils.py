@@ -44,6 +44,7 @@ def build_scrubbed_worker_env(
     explicit_secret: str | None = None,
     source_env: dict[str, str] | None = None,
     extra_path_dir: str | None = None,
+    bridge_deepseek_api_key: str | None = None,
 ) -> dict[str, str]:
     """Construct a minimal, scrubbed environment for the isolated Node.js worker."""
     base = source_env if source_env is not None else dict(os.environ)
@@ -73,6 +74,9 @@ def build_scrubbed_worker_env(
 
     if explicit_secret:
         clean["DSH_PLUGIN_SECRET"] = explicit_secret
+
+    if bridge_deepseek_api_key:
+        clean["DSH_BRIDGE_DEEPSEEK_API_KEY"] = bridge_deepseek_api_key
 
     return clean
 

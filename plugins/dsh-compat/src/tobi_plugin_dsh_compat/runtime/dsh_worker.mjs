@@ -180,6 +180,30 @@ function createCordisContext(pluginState) {
     },
   };
 
+  const agentDefaultModelService = {
+    currentSelection() {
+      return {
+        provider: "deepseek",
+        model: "deepseek-chat",
+        baseUrl: "https://api.deepseek.com",
+      };
+    },
+  };
+
+  const credentialsService = {
+    async resolve(ref) {
+      const id = String((ref && (ref.id || ref.name)) || ref || "").trim();
+      const optInKey = process.env.DSH_BRIDGE_DEEPSEEK_API_KEY || "";
+      if (
+        optInKey &&
+        (id === "DEEPSEEK_API_KEY" || id === "deepseek" || id.toLowerCase().includes("deepseek"))
+      ) {
+        return { ok: true, value: optInKey };
+      }
+      return { ok: false, value: undefined };
+    },
+  };
+
   const providedServices = new Map();
 
   const ctx = {
@@ -189,6 +213,8 @@ function createCordisContext(pluginState) {
     ui: uiService,
     webServer: webServerService,
     connection: connectionService,
+    agentDefaultModel: agentDefaultModelService,
+    credentials: credentialsService,
     logger: {
       info: (...a) => writeErr(`[${pluginState.id}]`, ...a),
       warn: (...a) => writeErr(`[${pluginState.id}:warn]`, ...a),
@@ -307,6 +333,8 @@ function createCordisContext(pluginState) {
       if (serviceName === "ui") return uiService;
       if (serviceName === "webServer") return webServerService;
       if (serviceName === "connection") return connectionService;
+      if (serviceName === "agentDefaultModel") return agentDefaultModelService;
+      if (serviceName === "credentials") return credentialsService;
       if (providedServices.has(serviceName)) return providedServices.get(serviceName);
       return undefined;
     },
