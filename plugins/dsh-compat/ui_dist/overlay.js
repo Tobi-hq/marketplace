@@ -2,6 +2,46 @@
 (function () {
   "use strict";
 
+  // 0. In-memory localStorage / sessionStorage polyfill for opaque-origin sandbox="allow-scripts" iframes.
+  function makeMemStorage() {
+    var store = Object.create(null);
+    return {
+      get length() {
+        return Object.keys(store).length;
+      },
+      key: function (i) {
+        return Object.keys(store)[i] || null;
+      },
+      getItem: function (k) {
+        return Object.prototype.hasOwnProperty.call(store, String(k)) ? store[String(k)] : null;
+      },
+      setItem: function (k, v) {
+        store[String(k)] = String(v);
+      },
+      removeItem: function (k) {
+        delete store[String(k)];
+      },
+      clear: function () {
+        Object.keys(store).forEach(function (k) {
+          delete store[k];
+        });
+      },
+    };
+  }
+  ["localStorage", "sessionStorage"].forEach(function (prop) {
+    try {
+      void window[prop];
+    } catch (_) {
+      try {
+        Object.defineProperty(window, prop, {
+          value: makeMemStorage(),
+          configurable: true,
+          enumerable: true,
+        });
+      } catch (_e2) {}
+    }
+  });
+
   var RPC_PREFIX = "ext.tobi-official.dsh-compat.";
   var nextId = 1;
   var pending = {};
@@ -234,7 +274,11 @@
         mountedClients[key] = { sha256: entry.sha256, disposers: disposers, scriptEl: scriptEl };
       }
     } catch (err) {
-      console.warn("[dsh-overlay-stage] client mount skipped for", entry.name, err);
+      postToHost({
+        type: "tobi:notify",
+        level: "warn",
+        message: "dsh overlay mount failed (" + entry.name + "): " + (err && err.message ? err.message : String(err)),
+      });
     }
   }
 
