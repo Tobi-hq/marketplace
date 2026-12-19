@@ -1027,6 +1027,9 @@ code {
 
 .install-log-wrap {
   margin-top: 10px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   border-radius: 10px;
   border: 1px solid #2b2d31;
   background: #141518;
@@ -1038,6 +1041,7 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   padding: 6px 10px;
   font-size: 11.5px;
   background: #1c1e22;
@@ -1048,6 +1052,7 @@ code {
 .install-log-output {
   margin: 0;
   padding: 8px 10px;
+  height: 150px;
   max-height: 180px;
   overflow-y: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

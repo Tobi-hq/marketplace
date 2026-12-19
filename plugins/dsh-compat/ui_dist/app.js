@@ -786,6 +786,8 @@
       $logStatus.textContent = "正在拉取并安装 " + spec + " …";
       $logElapsed.textContent = "0.0s";
       $logOutput.textContent = "$ npm install --ignore-scripts --legacy-peer-deps " + spec;
+      var $mb = $logWrap.closest(".modal-body");
+      if ($mb) $mb.scrollTop = $mb.scrollHeight;
     }
     setModalBusy(true, "取消安装", true);
     try {
@@ -799,11 +801,18 @@
       state.activeInstallJobId = jobId;
 
       var job = started;
+      var scrollLogToBottom = function () {
+        if (!$logOutput) return;
+        $logOutput.scrollTop = $logOutput.scrollHeight;
+        requestAnimationFrame(function () {
+          $logOutput.scrollTop = $logOutput.scrollHeight;
+        });
+      };
       while (job.status === "running") {
         if ($logWrap) {
           $logElapsed.textContent = String((job.elapsed_s || 0).toFixed ? job.elapsed_s.toFixed(1) : job.elapsed_s) + "s";
           $logOutput.textContent = (job.logs || []).join("\n");
-          $logOutput.scrollTop = $logOutput.scrollHeight;
+          scrollLogToBottom();
         }
         await new Promise(function (r) { setTimeout(r, 450); });
         job = await callRpc("install_status", { job_id: jobId }, 15000);
@@ -812,7 +821,7 @@
       if ($logWrap) {
         $logElapsed.textContent = String((job.elapsed_s || 0).toFixed ? job.elapsed_s.toFixed(1) : job.elapsed_s) + "s";
         $logOutput.textContent = (job.logs || []).join("\n");
-        $logOutput.scrollTop = $logOutput.scrollHeight;
+        scrollLogToBottom();
       }
 
       if (job.status === "cancelled") {
