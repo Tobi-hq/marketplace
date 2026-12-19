@@ -548,6 +548,9 @@
     $runnerSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
+  var restorePollTimer = null;
+  var restorePollAttempts = 0;
+
   async function refreshAll() {
     try {
       var results = await Promise.all([callRpc("status", {}), callRpc("registry", {})]);
@@ -556,6 +559,17 @@
       renderEnv();
       renderList();
       if (state.selectedSourcePath) renderDetail();
+      var stillRestoring = state.bundles.some(function (b) { return b.enabled && !b.loaded; });
+      if (restorePollTimer) {
+        clearTimeout(restorePollTimer);
+        restorePollTimer = null;
+      }
+      if (stillRestoring && restorePollAttempts < 8) {
+        restorePollAttempts += 1;
+        restorePollTimer = setTimeout(refreshAll, 2000);
+      } else if (!stillRestoring) {
+        restorePollAttempts = 0;
+      }
     } catch (err) {
       $envBanner.innerHTML = '<div class="error-box">' + esc(err.message) + "</div>";
     }

@@ -116,46 +116,41 @@
 
   function collectVisibleHitRects() {
     var rects = [];
-    var candidates = [];
-
-    function enqueueVisible(parent, depth) {
-      if (!parent || !parent.children || depth > 3) return;
-      for (var c = 0; c < parent.children.length; c += 1) {
-        var child = parent.children[c];
-        if (!child || child.tagName === "SCRIPT" || child.tagName === "STYLE" || child.hidden) continue;
-        var st = window.getComputedStyle(child);
-        if (!st || st.display === "none" || st.visibility === "hidden") continue;
-        var r = child.getBoundingClientRect();
-        if (
-          (child.hasAttribute && child.hasAttribute("data-dsh-slot")) ||
-          (r.width <= 4 && r.height <= 4 && child.children && child.children.length > 0)
-        ) {
-          enqueueVisible(child, depth + 1);
-        } else {
-          candidates.push(child);
-        }
-      }
-    }
-    enqueueVisible(document.body, 0);
-
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
-    for (var i = 0; i < candidates.length; i += 1) {
-      var el = candidates[i];
-      if (!el || el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.hidden) continue;
-      var st = window.getComputedStyle(el);
-      if (!st || st.display === "none" || st.visibility === "hidden") continue;
-      if (st.pointerEvents === "none" && parseFloat(st.opacity || "1") <= 0.02) continue;
-      var rect = el.getBoundingClientRect();
-      if (rect.width <= 4 || rect.height <= 4) continue;
-      var x = Math.max(0, Math.floor(rect.left - SHADOW_PAD));
-      var y = Math.max(0, Math.floor(rect.top - SHADOW_PAD));
-      var right = Math.min(vw > 0 ? vw : rect.right + SHADOW_PAD, Math.ceil(rect.right + SHADOW_PAD));
-      var bottom = Math.min(vh > 0 ? vh : rect.bottom + SHADOW_PAD, Math.ceil(rect.bottom + SHADOW_PAD));
-      var w = right - x;
-      var h = bottom - y;
-      if (w > 0 && h > 0) rects.push({ x: x, y: y, w: w, h: h });
+
+    function visit(parent, depth) {
+      if (!parent || !parent.children || depth > 8) return;
+      for (var c = 0; c < parent.children.length; c += 1) {
+        var el = parent.children[c];
+        if (!el || el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.hidden) continue;
+        var st = window.getComputedStyle(el);
+        if (!st || st.display === "none" || st.visibility === "hidden") continue;
+        var rect = el.getBoundingClientRect();
+        var isSlotWrapper = el.hasAttribute && el.hasAttribute("data-dsh-slot");
+        var isPassThrough = st.pointerEvents === "none";
+        var isZeroBox = rect.width <= 4 || rect.height <= 4;
+        var isFullViewport = vw > 0 && vh > 0 && rect.width >= vw * 0.85 && rect.height >= vh * 0.85;
+
+        // Never turn a pointer-events:none stage, slot wrapper, zero-size wrapper,
+        // or full-viewport backdrop into a clickable hit rect; drill into interactive children.
+        if (isPassThrough || isSlotWrapper || isZeroBox || isFullViewport) {
+          visit(el, depth + 1);
+          continue;
+        }
+        if (parseFloat(st.opacity || "1") <= 0.02) continue;
+
+        var x = Math.max(0, Math.floor(rect.left - SHADOW_PAD));
+        var y = Math.max(0, Math.floor(rect.top - SHADOW_PAD));
+        var right = Math.min(vw > 0 ? vw : rect.right + SHADOW_PAD, Math.ceil(rect.right + SHADOW_PAD));
+        var bottom = Math.min(vh > 0 ? vh : rect.bottom + SHADOW_PAD, Math.ceil(rect.bottom + SHADOW_PAD));
+        var w = right - x;
+        var h = bottom - y;
+        if (w > 0 && h > 0) rects.push({ x: x, y: y, w: w, h: h });
+      }
     }
+
+    visit(document.body, 0);
     return rects;
   }
 
