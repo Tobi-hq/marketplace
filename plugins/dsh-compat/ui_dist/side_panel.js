@@ -13,6 +13,21 @@
   var registeredTabs = []; // [{ id, title, Comp }]
   var slotBodyById = {}; // tabId -> Comp (for 2-stage sidebar.right.pane.tab registrations)
   var activeTabId = "";
+  var currentContext = { threadId: "", workspace: "" };
+
+  window.addEventListener("message", function (ev) {
+    var d = ev.data;
+    if (!d || typeof d !== "object") return;
+    if (d.type === "tobi:context") {
+      var nextTid = String(d.thread_id || d.threadId || "");
+      var nextWs = String(d.workspace || d.workspace_root || "");
+      if (nextTid !== currentContext.threadId || nextWs !== currentContext.workspace) {
+        currentContext.threadId = nextTid;
+        currentContext.workspace = nextWs;
+        renderTabs();
+      }
+    }
+  });
 
   function renderTabs() {
     if (!registeredTabs.length) {
@@ -55,13 +70,23 @@
           subscribe: function () { return function () {}; },
           getSnapshot: function () { return { value: {}, writable: false }; },
         };
+        var tabObj = {
+          id: current.id,
+          title: current.title || current.id,
+          contentId: current.contentId || "",
+          active: true,
+          params: {},
+        };
         var props = {
           scope: defaultScope,
           tabId: current.id,
+          tab: tabObj,
+          sessionId: currentContext.threadId || "",
           useTabInfo: function () {
             return {
-              id: current.id,
-              title: current.title || current.id,
+              tab: tabObj,
+              id: tabObj.id,
+              title: tabObj.title,
               active: true,
               params: {},
             };
@@ -70,7 +95,7 @@
         var slotMeta = (slotRec && slotRec.meta) || current.meta;
         if (slotMeta && typeof slotMeta.inject === "function") {
           try {
-            var extra = slotMeta.inject("");
+            var extra = slotMeta.inject(currentContext.threadId || "");
             if (extra && typeof extra === "object") {
               Object.keys(extra).forEach(function (k) { props[k] = extra[k]; });
             }
