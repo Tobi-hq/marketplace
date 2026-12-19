@@ -16,7 +16,10 @@ from pathlib import Path
 from tobi_plugin_sdk import SdkModel
 
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
-_CSS_VAR_RE = re.compile(r"(--[A-Za-z0-9_-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\b")
+_CSS_VAR_RE = re.compile(
+    r"""["']?(--[A-Za-z0-9_-]+)["']?\s*:\s*["']?(#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*[0-9.]+)?\s*\))"""
+)
+_RGB_RE = re.compile(r"^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[0-9.]+)?\s*\)$")
 _WALLPAPER_CANDIDATE_NAMES = (
     "assets/background.jpg",
     "assets/background.jpeg",
@@ -54,6 +57,10 @@ class ImportedTobiTheme(SdkModel):
 
 def _normalize_hex(value: str, *, opaque: bool = False) -> str | None:
     val = value.strip()
+    rgb_m = _RGB_RE.fullmatch(val)
+    if rgb_m:
+        r, g, b = (max(0, min(255, int(rgb_m.group(i)))) for i in (1, 2, 3))
+        return f"#{r:02x}{g:02x}{b:02x}"
     if not _HEX_COLOR_RE.fullmatch(val):
         return None
     if len(val) == 4:
@@ -108,6 +115,26 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, dict[str, dict[str, str
 
     modes: dict[str, dict[str, str]] = {"dark": {}, "light": {}}
 
+    skin_json = pkg_dir / "skin.json"
+    skin_mode_hint: str | None = None
+    if skin_json.is_file():
+        try:
+            skin = json.loads(skin_json.read_text(encoding="utf-8"))
+            if isinstance(skin, dict):
+                if skin.get("name"):
+                    theme_name = str(skin["name"])
+                if skin.get("description"):
+                    description = str(skin["description"])[:200]
+                tags = [str(t).lower() for t in (skin.get("tags") or [])]
+                if "light" in tags and "dark" not in tags:
+                    skin_mode_hint = "light"
+                elif "dark" in tags and "light" not in tags:
+                    skin_mode_hint = "dark"
+                if isinstance(skin.get("accent"), str) and _normalize_hex(skin["accent"]):
+                    modes[skin_mode_hint or "dark"]["--dsw-alias-brand-primary"] = skin["accent"]
+        except json.JSONDecodeError:
+            pass
+
     # 1. Prefer structured tokens.json (e.g. src/tokens.json or tokens.json)
     token_files = [
         p
@@ -157,18 +184,32 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, dict[str, dict[str, str
 
     # 3. Static read-only regex scan of bundled JS CSS literals (zero JS execution)
     if not modes["dark"] and not modes["light"]:
-        for js_cand in (
+        js_cands = [
             pkg_dir / "client.js",
             pkg_dir / "lib" / "client.js",
             pkg_dir / "dist" / "client.js",
             pkg_dir / "index.js",
             pkg_dir / "lib" / "index.js",
-        ):
-            if js_cand.is_file() and js_cand.stat().st_size <= 600_000:
+            pkg_dir / "dist" / "index.js",
+        ]
+        found_vars: dict[str, str] = {}
+        for js_cand in js_cands:
+            if js_cand.is_file() and js_cand.stat().st_size <= 8 * 1024 * 1024:
                 js_text = js_cand.read_text(encoding="utf-8", errors="ignore")
                 for var_name, hex_val in _CSS_VAR_RE.findall(js_text):
                     if var_name.startswith("--dsw-"):
-                        modes["dark"].setdefault(var_name, hex_val)
+                        found_vars.setdefault(var_name, hex_val)
+        if found_vars:
+            bg_hex = _normalize_hex(
+                found_vars.get("--dsw-alias-bg-base")
+                or found_vars.get("--dsw-alias-bg-module-platform")
+                or "#111111",
+                opaque=True,
+            ) or "#111111"
+            r, g, b = int(bg_hex[1:3], 16), int(bg_hex[3:5], 16), int(bg_hex[5:7], 16)
+            luma = 0.299 * r + 0.587 * g + 0.114 * b
+            target_mode = skin_mode_hint or ("light" if luma >= 140 else "dark")
+            modes[target_mode].update(found_vars)
 
     return theme_name, description, modes
 
@@ -283,7 +324,12 @@ def import_dsh_theme(
         raise FileNotFoundError(f"dsh theme source not found: {target}")
 
     theme_name, description, modes = _extract_raw_tokens(target)
+    wallpaper_src = _find_local_wallpaper(target)
     available = [m for m in ("dark", "light") if modes[m]]
+    if not available and wallpaper_src is not None:
+        # Pure wallpaper-only skin (e.g. dsh-wallpaper-bgglass)
+        modes["dark"]["--background"] = "#0f1117"
+        available = ["dark"]
     if not available:
         raise ValueError(
             f"No static color tokens (tokens.json or *.css hex vars) found in {target}"
@@ -292,7 +338,6 @@ def import_dsh_theme(
     selected = (
         [appearance] if appearance in ("dark", "light") and modes.get(appearance) else available
     )
-    wallpaper_src = _find_local_wallpaper(target)
     results: list[ImportedTobiTheme] = []
     for mode in selected:
         raw = modes[mode]
