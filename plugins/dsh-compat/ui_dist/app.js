@@ -87,30 +87,108 @@
       .replace(/"/g, "&quot;");
   }
 
-  // Safe lightweight Markdown -> HTML (escaped first, no raw HTML passthrough)
+  // Safe Markdown renderer: strips raw HTML blocks, turns <img>/![alt] badges into clean pills,
+  // and renders headings, fenced code blocks, bold, inline code, links, lists, and blockquotes.
+  function renderInlineMd(raw) {
+    var s = esc(raw);
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<span class="md-link">$1</span>');
+    return s;
+  }
+
   function renderMarkdownSafe(md) {
     if (!md || !md.trim()) return '<p class="muted">该插件未提供 README 说明。</p>';
-    var lines = md.replace(/\r\n/g, "\n").split("\n").slice(0, 120);
+    // Strip HTML comments
+    var cleaned = md.replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "");
+    var lines = cleaned.split("\n").slice(0, 160);
     var out = [];
-    lines.forEach(function (line) {
-      var t = line.trim();
-      if (!t) return;
-      var safe = esc(t).replace(/`([^`]+)`/g, "<code>$1</code>");
-      if (/^###\s+/.test(t)) {
-        out.push("<h3>" + safe.replace(/^###\s+/, "") + "</h3>");
-      } else if (/^##\s+/.test(t)) {
-        out.push("<h2>" + safe.replace(/^##\s+/, "") + "</h2>");
-      } else if (/^#\s+/.test(t)) {
-        out.push("<h1>" + safe.replace(/^#\s+/, "") + "</h1>");
-      } else if (/^>\s+/.test(t)) {
-        out.push("<blockquote>" + safe.replace(/^&gt;\s+/, "") + "</blockquote>");
-      } else if (/^[-*]\s+/.test(t)) {
-        out.push("<p>• " + safe.replace(/^[-*]\s+/, "") + "</p>");
-      } else {
-        out.push("<p>" + safe + "</p>");
+    var inCode = false;
+    var codeBuf = [];
+    var badgeBuf = [];
+
+    function flushBadges() {
+      if (!badgeBuf.length) return;
+      out.push(
+        '<div class="md-badges">' +
+          badgeBuf
+            .map(function (label) {
+              return '<span class="pill pill-abi">' + esc(label) + "</span>";
+            })
+            .join("") +
+          "</div>"
+      );
+      badgeBuf = [];
+    }
+
+    for (var i = 0; i < lines.length; i += 1) {
+      var rawLine = lines[i];
+      var t = rawLine.trim();
+
+      if (t.indexOf("```") === 0) {
+        flushBadges();
+        if (inCode) {
+          out.push('<pre class="code-output">' + esc(codeBuf.join("\n")) + "</pre>");
+          codeBuf = [];
+          inCode = false;
+        } else {
+          inCode = true;
+        }
+        continue;
       }
-    });
-    return out.join("");
+      if (inCode) {
+        codeBuf.push(rawLine);
+        continue;
+      }
+
+      // Extract alt labels from HTML <img ... alt="..."> or Markdown ![alt](url) badges
+      if (/<img\b/i.test(t) || /^\[?!\[[^\]]*\]\([^)]+\)/.test(t)) {
+        var altMatch;
+        var imgRe = /alt=["']([^"']+)["']/gi;
+        while ((altMatch = imgRe.exec(t)) !== null) {
+          if (altMatch[1].trim()) badgeBuf.push(altMatch[1].trim());
+        }
+        var mdImgRe = /!\[([^\]]+)\]\([^)]+\)/g;
+        while ((altMatch = mdImgRe.exec(t)) !== null) {
+          if (altMatch[1].trim()) badgeBuf.push(altMatch[1].trim());
+        }
+        continue;
+      }
+
+      // Skip pure HTML wrapper/tag lines (<p>, </p>, <div>, <a href...>, <br>, <picture>, etc.)
+      var strippedHtml = t.replace(/<\/?[a-zA-Z][^>]*>/g, "").trim();
+      if (!strippedHtml) {
+        if (!t) flushBadges();
+        continue;
+      }
+      if (/^<\/?(?:p|div|a|img|br|hr|picture|source|table|tr|td|th|thead|tbody|span)\b/i.test(t) && strippedHtml.length < 3) {
+        continue;
+      }
+
+      flushBadges();
+      t = strippedHtml;
+
+      if (/^---+$/.test(t) || /^\*\*\*+$/.test(t)) {
+        out.push('<hr class="md-hr" />');
+      } else if (/^###\s+/.test(t)) {
+        out.push("<h3>" + renderInlineMd(t.replace(/^###\s+/, "")) + "</h3>");
+      } else if (/^##\s+/.test(t)) {
+        out.push("<h2>" + renderInlineMd(t.replace(/^##\s+/, "")) + "</h2>");
+      } else if (/^#\s+/.test(t)) {
+        out.push("<h1>" + renderInlineMd(t.replace(/^#\s+/, "")) + "</h1>");
+      } else if (/^>\s*/.test(t)) {
+        out.push("<blockquote>" + renderInlineMd(t.replace(/^>\s*/, "")) + "</blockquote>");
+      } else if (/^[-*+]\s+/.test(t)) {
+        out.push("<p>• " + renderInlineMd(t.replace(/^[-*+]\s+/, "")) + "</p>");
+      } else {
+        out.push("<p>" + renderInlineMd(t) + "</p>");
+      }
+    }
+    flushBadges();
+    if (inCode && codeBuf.length) {
+      out.push('<pre class="code-output">' + esc(codeBuf.join("\n")) + "</pre>");
+    }
+    return out.join("") || '<p class="muted">该插件未提供可读 README 文本。</p>';
   }
 
   function renderIconHtml(bundle) {

@@ -492,6 +492,24 @@ body {
   color: var(--fg-muted);
 }
 
+.md-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.md-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 12px 0;
+}
+
 .component-card {
   background: var(--surface);
   border: 1px solid var(--border);

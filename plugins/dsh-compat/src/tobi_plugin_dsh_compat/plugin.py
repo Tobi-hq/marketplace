@@ -34,7 +34,7 @@ from .theme_import import import_dsh_theme
 app = PluginApp(
     plugin_id="tobi-official/dsh-compat",
     name="DeepSeek Harness (dsh) Sandboxed Bridge",
-    version="0.3.0",
+    version="0.3.1",
 )
 
 manager = DshBridgeManager()
@@ -567,10 +567,10 @@ async def rpc_remove(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
 
 @app.view(
     "dsh-bridge-panel",
-    slot="workbench.left_rail",
+    slot="inspector.tabs",
     title="dsh Bridge",
     icon="extension",
-    default_pinned=True,
+    default_pinned=False,
     order=60,
 )
 class DshBridgePanelView:
