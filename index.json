@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-18T17:34:20Z",
+  "updated_at": "2026-12-19T03:42:33Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
@@ -118,7 +118,7 @@
       "id": "tobi-official/instaade",
       "name": "InstaADE · InstaBox",
       "publisher": "tobi-official",
-      "summary": "Manage InstaBox cloud sandboxes: bilingual (EN/ZH) WebView console, live status monitor, port forwarding, file sync telemetry, interactive topology, and cloud PTY.",
+      "summary": "Manage InstaBox cloud sandboxes: bilingual (EN/ZH) WebView console, hardware & online disk resizing, live status monitor, port forwarding, file sync telemetry, interactive topology, and cloud PTY.",
       "license": "MIT",
       "trust_tier": "official",
       "capabilities": [
@@ -135,19 +135,19 @@
         "port-forward"
       ],
       "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/instaade",
-      "latest": "0.4.0",
+      "latest": "0.5.0",
       "versions": {
-        "0.4.0": {
+        "0.5.0": {
           "plugin_api": "1",
           "tier": "stable",
           "python_requires": ">=3.11",
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "986786e6e785d2cab61558cbd2deef5b3f44df10",
+            "commit": "827ad32b6798e8647c11bd59f1860bd0b66a659c",
             "subdir": "plugins/instaade"
           },
-          "sha256_manifest": "ea0600084168f8f857f4a896e11b4609e733cbfce62940c3f9734a7458232e7a",
+          "sha256_manifest": "f66bbea2e842d77bebdb89af96e6a91bcd4d8d4a362e6f85713db106b9b0e803",
           "permissions": {
             "network_hosts": [
               "api.instabox.sh",
