@@ -795,3 +795,13 @@ class DshBridgePanelView:
 
         tree = await self.render(ctx)
         return UiActionResponse(tree=tree, effects=effects)
+
+
+if hasattr(app, "on_event"):
+
+    @app.on_event("*")
+    async def _forward_lifecycle_event(ctx: Any, payload: dict[str, Any]) -> None:
+        event_name = str(getattr(ctx, "event", "") or "")
+        if not event_name:
+            return
+        await manager.dispatch_lifecycle_event(event_name, payload)

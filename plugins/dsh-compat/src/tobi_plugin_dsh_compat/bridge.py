@@ -23,23 +23,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from tobi_plugin_sdk import (
-    PluginUiTree,
-    UiNode,
-    action_bar,
-    badge,
-    button,
-    card,
-    divider,
-    empty_state,
-    input_field,
-    key_value,
-    markdown,
-    row,
-    stack,
-    table,
-    text,
-)
+from tobi_plugin_sdk import PluginUiTree
 
 from .manifest import DshAuditReport, DshBundleSpec, audit_dsh_source, resolve_dsh_source
 from .registry import DshBundleRegistry
@@ -47,221 +31,15 @@ from .registry import DshBundleRegistry
 _WORKER_SCRIPT = Path(__file__).resolve().parent / "runtime" / "dsh_worker.mjs"
 
 # Minimal safe OS environment variables forwarded to the isolated Node worker.
-_SAFE_BASE_ENV_KEYS: tuple[str, ...] = (
-    "PATH",
-    "PATHEXT",
-    "SYSTEMROOT",
-    "WINDIR",
-    "COMSPEC",
-    "TEMP",
-    "TMP",
-    "LANG",
-    "LC_ALL",
-    "TZ",
+from .env_utils import (
+    _extract_installed_pkg_dir,
+    _slugify_package_spec,
+    build_scrubbed_worker_env,
+    default_bundles_dir,
+    resolve_node_binary,
+    resolve_npm_binary,
 )
-
-# Host secrets that are NEVER forwarded even if accidentally listed in allowlist.
-_HARD_BLOCKED_ENV_PREFIXES: tuple[str, ...] = (
-    "OPENAI_",
-    "ANTHROPIC_",
-    "GEMINI_",
-    "DEEPSEEK_",
-    "AWS_",
-    "AZURE_",
-    "GCP_",
-    "GOOGLE_APPLICATION_CREDENTIALS",
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-    "TOBI_PAIRING_TOKEN",
-)
-
-
-def build_scrubbed_worker_env(
-    *,
-    allowlisted_keys: tuple[str, ...] = (),
-    explicit_secret: str | None = None,
-    source_env: dict[str, str] | None = None,
-    extra_path_dir: str | None = None,
-) -> dict[str, str]:
-    """Construct a minimal, scrubbed environment for the isolated Node.js worker."""
-    base = source_env if source_env is not None else dict(os.environ)
-    clean: dict[str, str] = {"NODE_ENV": "production", "TOBI_DSH_SANDBOX": "1"}
-
-    for key in _SAFE_BASE_ENV_KEYS:
-        for candidate in (key, key.lower()):
-            if candidate in base and base[candidate]:
-                clean[key] = base[candidate]
-                break
-
-    if extra_path_dir:
-        existing_path = clean.get("PATH", "")
-        parts = [p for p in existing_path.split(os.pathsep) if p] if existing_path else []
-        if extra_path_dir not in parts:
-            clean["PATH"] = os.pathsep.join([extra_path_dir, *parts])
-
-    for raw_key in allowlisted_keys:
-        key = raw_key.strip()
-        if not key:
-            continue
-        upper = key.upper()
-        if any(upper.startswith(prefix) for prefix in _HARD_BLOCKED_ENV_PREFIXES):
-            continue
-        if key in base:
-            clean[key] = base[key]
-
-    if explicit_secret:
-        clean["DSH_PLUGIN_SECRET"] = explicit_secret
-
-    return clean
-
-
-def _common_node_candidates() -> list[Path]:
-    """Fallback Node.js locations for GUI apps (macOS Finder/Dock strips ~/.zshrc PATH)."""
-    home = Path.home()
-    candidates: list[Path] = []
-    if sys.platform == "win32":
-        candidates.extend(
-            [
-                Path(r"C:\Program Files\nodejs\node.exe"),
-                Path(r"C:\Program Files (x86)\nodejs\node.exe"),
-                home / "AppData" / "Local" / "Programs" / "nodejs" / "node.exe",
-                home / ".volta" / "bin" / "node.exe",
-            ]
-        )
-        nvm_sym = os.environ.get("NVM_SYMLINK")
-        if nvm_sym:
-            candidates.append(Path(nvm_sym) / "node.exe")
-        return candidates
-
-    # macOS / Linux common locations (Homebrew Apple Silicon & Intel, Volta, asdf, mise, nvm, fnm)
-    candidates.extend(
-        [
-            Path("/opt/homebrew/bin/node"),
-            Path("/usr/local/bin/node"),
-            home / ".volta" / "bin" / "node",
-            home / ".asdf" / "shims" / "node",
-            home / ".local" / "share" / "mise" / "shims" / "node",
-            home / ".nodenv" / "shims" / "node",
-        ]
-    )
-    nvm_root = home / ".nvm" / "versions" / "node"
-    if nvm_root.is_dir():
-        candidates.extend(sorted(nvm_root.glob("*/bin/node"), reverse=True))
-    for fnm_root in (
-        home / "Library" / "Application Support" / "fnm" / "node-versions",
-        home / ".local" / "share" / "fnm" / "node-versions",
-        home / ".fnm" / "node-versions",
-    ):
-        if fnm_root.is_dir():
-            candidates.extend(sorted(fnm_root.glob("*/installation/bin/node"), reverse=True))
-    return candidates
-
-
-def resolve_node_binary(configured_path: str = "") -> str | None:
-    """Resolve Node.js binary from plugin settings, PATH, or common OS install locations."""
-    candidate = configured_path.strip()
-    if candidate:
-        p = Path(candidate).expanduser()
-        if p.is_file():
-            return str(p.resolve())
-        return shutil.which(candidate)
-
-    found = shutil.which("node")
-    if found:
-        return found
-
-    for path in _common_node_candidates():
-        if path.is_file() and os.access(path, os.X_OK):
-            return str(path.resolve())
-    return None
-
-
-def resolve_npm_binary(configured_node: str = "") -> str | None:
-    """Resolve npm binary alongside the configured Node.js executable or from PATH."""
-    node_bin = resolve_node_binary(configured_node)
-    if node_bin:
-        node_dir = Path(node_bin).parent
-        candidates = ("npm.cmd", "npm.exe", "npm") if sys.platform == "win32" else ("npm",)
-        for name in candidates:
-            p = node_dir / name
-            if p.is_file():
-                return str(p)
-    for name in ("npm.cmd", "npm") if sys.platform == "win32" else ("npm",):
-        found = shutil.which(name)
-        if found:
-            return found
-    return None
-
-
-def default_bundles_dir() -> Path:
-    return Path.home() / ".tobi" / "dsh-bundles"
-
-
-def _slugify_package_spec(spec: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", spec.strip()).strip("._-")
-    return (cleaned or "dsh_pkg")[:80]
-
-
-def _extract_installed_pkg_dir(install_root: Path) -> Path:
-    pkg_json = install_root / "package.json"
-    if pkg_json.is_file():
-        data = json.loads(pkg_json.read_text(encoding="utf-8"))
-        deps = data.get("dependencies") if isinstance(data, dict) else None
-        if isinstance(deps, dict) and deps:
-            pkg_name = next(iter(deps.keys()))
-            candidate = install_root / "node_modules" / Path(*pkg_name.split("/"))
-            if candidate.is_dir():
-                return candidate
-    raise FileNotFoundError(
-        f"Could not locate installed dsh package under {install_root / 'node_modules'}"
-    )
-
-
-def translate_dsh_view_to_ui_node(view: dict[str, Any]) -> UiNode:
-    """Translate a bridged ``dsh`` plugin view payload into safe Tobi Declarative UI."""
-    plugin_id = str(view.get("plugin_id") or "dsh")
-    title = str(view.get("title") or view.get("id") or plugin_id)
-    error = view.get("error")
-    if error:
-        return card(
-            text(f"Render error: {error}", tone="danger"),
-            title=f"{title} ({plugin_id})",
-        )
-
-    payload = view.get("payload") if isinstance(view.get("payload"), dict) else {}
-    children: list[UiNode] = []
-
-    status = payload.get("status")
-    if status:
-        children.append(
-            row(
-                badge(str(status), tone=str(payload.get("tone") or "info")),
-                text(str(payload.get("subtitle") or ""), tone="muted"),
-            )
-        )
-
-    if isinstance(payload.get("markdown"), str) and payload["markdown"].strip():
-        children.append(markdown(payload["markdown"]))
-    elif isinstance(payload.get("text"), str) and payload["text"].strip():
-        children.append(text(payload["text"]))
-
-    if isinstance(payload.get("items"), dict) and payload["items"]:
-        children.append(key_value({str(k): str(v) for k, v in payload["items"].items()}))
-
-    if (
-        isinstance(payload.get("columns"), list)
-        and isinstance(payload.get("rows"), list)
-        and payload["columns"]
-    ):
-        cols = [str(c) for c in payload["columns"]]
-        rows_data = [[str(cell) for cell in r] for r in payload["rows"] if isinstance(r, list)]
-        children.append(table(cols, rows_data))
-
-    if not children:
-        children.append(text("Loaded dsh view (no visual nodes reported).", tone="muted"))
-
-    return card(*children, title=f"{title} · {plugin_id}")
-
+from .ui_declarative import build_bridge_panel_tree, translate_dsh_view_to_ui_node
 
 class DshBridgeManager:
     """Manages the isolated Node.js Cordis worker, persistent registry, and loaded plugins."""
@@ -1034,6 +812,25 @@ class DshBridgeManager:
             res["truncated"] = True
         return res
 
+    async def dispatch_lifecycle_event(
+        self,
+        event: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        timeout: float = 4.0,
+    ) -> dict[str, Any]:
+        """Forward a sanitized Tobi lifecycle event into the isolated dsh worker."""
+        if not self.is_running:
+            return {"ok": True, "forwarded": False}
+        try:
+            return await self._rpc(
+                "emit_event",
+                {"event": str(event or ""), "payload": dict(payload or {})},
+                timeout=timeout,
+            )
+        except Exception:
+            return {"ok": False, "forwarded": False}
+
     async def list_web_routes(self, *, timeout: float = 10.0) -> list[dict[str, Any]]:
         if not self.is_running:
             return []
@@ -1170,132 +967,16 @@ class DshBridgeManager:
         last_notice_tone: str = "info",
         last_audit: dict[str, Any] | None = None,
     ) -> PluginUiTree:
-        """Render the interactive Tobi Declarative UI inspector panel for the dsh bridge."""
-        detected_node = resolve_node_binary(configured_node)
-        detected_npm = resolve_npm_binary(configured_node)
-        nodes: list[UiNode] = []
-
-        status_tone = "success" if self.is_running else ("info" if detected_node else "warning")
-        status_label = (
-            f"Worker Running ({self._node_version or 'node'})"
-            if self.is_running
-            else ("Node Ready (Idle)" if detected_node else "Node.js Not Configured")
+        return await build_bridge_panel_tree(
+            self,
+            configured_node=configured_node,
+            pinned_abi=pinned_abi,
+            require_trust_pin=require_trust_pin,
+            package_input=package_input,
+            last_notice=last_notice,
+            last_notice_tone=last_notice_tone,
+            last_audit=last_audit,
         )
-
-        nodes.append(
-            card(
-                row(
-                    badge(status_label, tone=status_tone),
-                    badge(f"ABI v{pinned_abi}", tone="neutral"),
-                    badge("SHA-256 Pin ON" if require_trust_pin else "Trust Pin OFF", tone="info"),
-                    badge("--ignore-scripts", tone="success"),
-                ),
-                key_value(
-                    {
-                        "Node Binary": detected_node
-                        or "Not found — set node_executable in Plugin Settings",
-                        "npm Binary": detected_npm or "Not found",
-                        "Bundle Store": str(default_bundles_dir()),
-                        "Host Env": "Scrubbed (zero host LLM/cloud keys)",
-                        "Trusted Bundles": str(len(self._trusted_pins)),
-                    }
-                ),
-                title="dsh Sandboxed Bridge",
-            )
-        )
-
-        if not detected_node:
-            nodes.append(
-                empty_state(
-                    title="Configure Node.js to run dsh plugins",
-                    description=(
-                        "This bridge never bundles a heavy Node binary. Install Node.js >= 20 "
-                        "or set `node_executable` in this plugin's Settings page."
-                    ),
-                )
-            )
-            return PluginUiTree(view_id="dsh-bridge-panel", title="dsh Bridge", root=stack(*nodes))
-
-        nodes.append(
-            card(
-                input_field(
-                    "package_spec",
-                    label="dsh npm Package or Local Path",
-                    value=package_input,
-                    placeholder="e.g. dsh-browser-cdp, dsh-email-reader, or /path/to/plugin",
-                ),
-                action_bar(
-                    button("install_npm", "Install (npm --ignore-scripts)", variant="primary"),
-                    button("audit_source", "Audit", variant="secondary"),
-                    button("trust_and_load", "Trust & Load", variant="primary"),
-                    button("import_theme", "Import Theme (Zero JS)", variant="secondary"),
-                    button("refresh", "Refresh", variant="secondary"),
-                ),
-                title="Install & Manage dsh Plugins",
-                subtitle="Installs into isolated ~/.tobi/dsh-bundles with postinstall scripts disabled.",
-            )
-        )
-
-        if last_notice:
-            nodes.append(card(text(last_notice, tone=last_notice_tone), title="Bridge Activity"))
-
-        if isinstance(last_audit, dict) and last_audit:
-            findings = last_audit.get("findings") or []
-            audit_children: list[UiNode] = [
-                key_value(
-                    {
-                        "Source": str(last_audit.get("source_path") or ""),
-                        "SHA-256": str(last_audit.get("sha256") or "")[:24] + "…",
-                        "Entries": str(last_audit.get("entries_count") or 0),
-                        "Findings": str(len(findings)),
-                    }
-                )
-            ]
-            if findings:
-                audit_children.append(markdown("\n".join(f"- {item}" for item in findings[:8])))
-            nodes.append(card(*audit_children, title="Last Security Audit"))
-
-        nodes.append(divider())
-
-        plugins = await self.list_plugins()
-        if not plugins:
-            nodes.append(
-                empty_state(
-                    title="No dsh plugins loaded",
-                    description="Enter an npm package or local path above, or run `/dsh install <pkg>`.",
-                )
-            )
-        else:
-            rows_data = [
-                [
-                    str(p.get("plugin_id", "")),
-                    str(len(p.get("tools", []))),
-                    str(len(p.get("commands", []))),
-                    str(p.get("sha256", ""))[:12] or "—",
-                ]
-                for p in plugins
-            ]
-            unload_buttons = [
-                button(
-                    f"unload:{p.get('plugin_id', '')}",
-                    f"Unload {p.get('plugin_id', '')}",
-                    variant="danger",
-                )
-                for p in plugins[:6]
-            ]
-            nodes.append(
-                card(
-                    table(["Plugin ID", "Tools", "Commands", "SHA-256"], rows_data),
-                    action_bar(*unload_buttons),
-                    title=f"Loaded dsh Plugins ({len(plugins)})",
-                )
-            )
-
-            bridged_views = await self.render_views()
-            for v in bridged_views:
-                nodes.append(translate_dsh_view_to_ui_node(v))
-
-        return PluginUiTree(view_id="dsh-bridge-panel", title="dsh Bridge", root=stack(*nodes))
 
     async def shutdown(self) -> None:
         if self._proc is None:

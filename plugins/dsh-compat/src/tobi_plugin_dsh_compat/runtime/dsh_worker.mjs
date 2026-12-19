@@ -8,7 +8,6 @@
 //   - Supports reversible `unload` via scoped Cordis disposers.
 
 import fs from "node:fs";
-import module from "node:module";
 import path from "node:path";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -28,224 +27,10 @@ console.debug = writeErr;
 
 // Virtual module shim for `@deepseek-ai/dsh-tools` and `@deepseek-ai/cordis`
 // so community `dsh` plugins run without requiring an external npm install of core packages.
-const DSH_TOOLS_SHIM_SOURCE = `
-export function defineTool(def) {
-  if (!def || typeof def !== "object") {
-    throw new TypeError("defineTool expects an object definition");
-  }
-  if (!def.name || typeof def.name !== "string") {
-    throw new TypeError("defineTool requires a non-empty string 'name'");
-  }
-  return Object.freeze({ ...def });
-}
+import { registerVirtualShims } from "./dsh_shims.mjs";
+import { dispatchVirtualHttpRequest } from "./dsh_http_proxy.mjs";
 
-export function defineCommand(def) {
-  if (!def || typeof def !== "object" || !def.name) {
-    throw new TypeError("defineCommand requires an object with 'name'");
-  }
-  return Object.freeze({ ...def });
-}
-
-export function defineView(def) {
-  if (!def || typeof def !== "object" || !def.id) {
-    throw new TypeError("defineView requires an object with 'id'");
-  }
-  return Object.freeze({ ...def });
-}
-
-export default { defineTool, defineCommand, defineView };
-`;
-
-const CORDIS_SHIM_SOURCE = `
-export class Service {
-  constructor(ctx, name) {
-    this.ctx = ctx;
-    this.name = name;
-  }
-}
-
-export class Context {}
-
-export default { Context, Service };
-`;
-
-const SCHEMASTERY_SHIM_SOURCE = `
-function makeSchema(kind, extra = {}) {
-  const fn = (input) => {
-    if (input === undefined && fn._hasDefault) {
-      return typeof fn._default === "function" ? fn._default() : fn._default;
-    }
-    if (kind === "object" && extra.dict) {
-      const src = input && typeof input === "object" ? input : {};
-      const out = { ...src };
-      for (const [k, sub] of Object.entries(extra.dict)) {
-        if (typeof sub === "function") {
-          out[k] = sub(src[k]);
-        }
-      }
-      return out;
-    }
-    if (kind === "intersect" && Array.isArray(extra.list)) {
-      let acc = input && typeof input === "object" ? { ...input } : input;
-      for (const sub of extra.list) {
-        if (typeof sub === "function") {
-          const res = sub(acc);
-          if (res && typeof res === "object" && acc && typeof acc === "object") {
-            acc = { ...acc, ...res };
-          } else {
-            acc = res;
-          }
-        }
-      }
-      return acc;
-    }
-    return input;
-  };
-  fn.type = kind;
-  fn.dict = extra.dict || {};
-  fn.list = extra.list || [];
-  fn.meta = {};
-  fn._hasDefault = false;
-  fn._default = undefined;
-  fn.default = (v) => { fn._hasDefault = true; fn._default = v; fn.meta.default = v; return fn; };
-  fn.description = (d) => { fn.meta.description = d; return fn; };
-  fn.role = (r) => { fn.meta.role = r; return fn; };
-  fn.hidden = () => { fn.meta.hidden = true; return fn; };
-  fn.volatile = () => { fn.meta.volatile = true; return fn; };
-  fn.required = () => { fn.meta.required = true; return fn; };
-  fn.min = (v) => { fn.meta.min = v; return fn; };
-  fn.max = (v) => { fn.meta.max = v; return fn; };
-  fn.step = (v) => { fn.meta.step = v; return fn; };
-  fn.pattern = (v) => { fn.meta.pattern = v; return fn; };
-  fn.computed = () => fn;
-  fn.experimental = () => fn;
-  fn.deprecated = () => fn;
-  fn.collapse = () => fn;
-  return fn;
-}
-
-const Schema = {
-  string: () => makeSchema("string"),
-  number: () => makeSchema("number"),
-  natural: () => makeSchema("natural"),
-  boolean: () => makeSchema("boolean"),
-  any: () => makeSchema("any"),
-  const: (v) => makeSchema("const", { value: v }).default(v),
-  array: (inner) => makeSchema("array", { inner }),
-  dict: (inner) => makeSchema("dict", { inner }),
-  tuple: (list) => makeSchema("tuple", { list }),
-  union: (list) => makeSchema("union", { list }),
-  intersect: (list) => makeSchema("intersect", { list }),
-  object: (dict) => makeSchema("object", { dict }),
-};
-
-export default Schema;
-export { Schema };
-`;
-
-const HOME_PATHS_SHIM_SOURCE = `
-import os from "node:os";
-import path from "node:path";
-
-export function resolveDshHome() {
-  return path.join(os.homedir(), ".tobi", "dsh-bundles", ".dsh-home");
-}
-export const dshHome = resolveDshHome;
-export function dshDataDir(...parts) {
-  return path.join(resolveDshHome(), "data", ...parts);
-}
-export function dshCacheDir(...parts) {
-  return path.join(resolveDshHome(), "cache", ...parts);
-}
-export function dshConfigDir(...parts) {
-  return path.join(resolveDshHome(), "config", ...parts);
-}
-export function dshPluginDataDir(name, ...parts) {
-  return path.join(resolveDshHome(), "plugins", String(name || "default"), ...parts);
-}
-export default {
-  resolveDshHome,
-  dshHome,
-  dshDataDir,
-  dshCacheDir,
-  dshConfigDir,
-  dshPluginDataDir,
-};
-`;
-
-const CREDENTIALS_SHIM_SOURCE = `
-export function credentialRef(id, meta = {}) {
-  return { __type: "dsh_credential_ref", id: String(id || ""), ...meta };
-}
-export async function resolveCredential() {
-  return undefined;
-}
-export default { credentialRef, resolveCredential };
-`;
-
-const LLM_SHIM_SOURCE = `
-export const ReasoningEffortId = Object.freeze({
-  NONE: "none",
-  LOW: "low",
-  MEDIUM: "medium",
-  HIGH: "high",
-});
-export class BlockAssembler {
-  constructor() { this.blocks = []; }
-  push(chunk) { if (chunk != null) this.blocks.push(chunk); }
-  flush() { return this.blocks.slice(); }
-}
-export function createUserMessage(content, extra = {}) {
-  return { role: "user", content: content ?? "", ...extra };
-}
-export function createAssistantMessage(content, extra = {}) {
-  return { role: "assistant", content: content ?? "", ...extra };
-}
-export default {
-  BlockAssembler,
-  ReasoningEffortId,
-  createUserMessage,
-  createAssistantMessage,
-};
-`;
-
-const VIRTUAL_SHIMS = {
-  "@deepseek-ai/dsh-tools": { url: "dsh-shim://dsh-tools", source: DSH_TOOLS_SHIM_SOURCE },
-  "@deepseek-ai/cordis": { url: "dsh-shim://cordis", source: CORDIS_SHIM_SOURCE },
-  "@deepseek-ai/schemastery": { url: "dsh-shim://schemastery", source: SCHEMASTERY_SHIM_SOURCE },
-  "@deepseek-ai/dsh-home-paths": { url: "dsh-shim://dsh-home-paths", source: HOME_PATHS_SHIM_SOURCE },
-  "@deepseek-ai/dsh-credentials": { url: "dsh-shim://dsh-credentials", source: CREDENTIALS_SHIM_SOURCE },
-  "@deepseek-ai/dsh-llm": { url: "dsh-shim://dsh-llm", source: LLM_SHIM_SOURCE },
-};
-
-const VIRTUAL_SHIMS_BY_URL = Object.fromEntries(
-  Object.values(VIRTUAL_SHIMS).map((v) => [v.url, v.source])
-);
-
-if (typeof module.registerHooks === "function") {
-  module.registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const shim = VIRTUAL_SHIMS[specifier];
-      if (shim) {
-        return {
-          url: shim.url,
-          shortCircuit: true,
-        };
-      }
-      return nextResolve(specifier, context);
-    },
-    load(url, context, nextLoad) {
-      if (Object.prototype.hasOwnProperty.call(VIRTUAL_SHIMS_BY_URL, url)) {
-        return {
-          format: "module",
-          source: VIRTUAL_SHIMS_BY_URL[url],
-          shortCircuit: true,
-        };
-      }
-      return nextLoad(url, context);
-    },
-  });
-}
+registerVirtualShims();
 
 // Convert dsh parameter descriptors into standard JSON Schema.
 function normalizeParametersToJsonSchema(parameters) {
@@ -446,7 +231,12 @@ function createCordisContext(pluginState) {
     on(event, listener) {
       if (!listeners.has(event)) listeners.set(event, new Set());
       listeners.get(event).add(listener);
-      return addDisposer(() => listeners.get(event)?.delete(listener));
+      if (!globalListeners.has(event)) globalListeners.set(event, new Set());
+      globalListeners.get(event).add(listener);
+      return addDisposer(() => {
+        listeners.get(event)?.delete(listener);
+        globalListeners.get(event)?.delete(listener);
+      });
     },
     once(event, listener) {
       const wrapped = (...args) => {
@@ -766,172 +556,7 @@ async function handleInvokeCommand(params) {
 }
 
 async function handleHttpProxy(params) {
-  const method = String(params.method || "GET").toUpperCase();
-  const rawPath = String(params.path || "/");
-  const reqHeaders = {};
-  if (params.headers && typeof params.headers === "object") {
-    for (const [k, v] of Object.entries(params.headers)) {
-      reqHeaders[String(k).toLowerCase()] = String(v);
-    }
-  }
-  reqHeaders.host = reqHeaders.host || "127.0.0.1";
-  const bodyStr = params.body == null ? "" : String(params.body);
-  const bodyBuf = Buffer.from(bodyStr, "utf-8");
-
-  const pathname = rawPath.split("?")[0];
-  let matched = null;
-  let bestLen = -1;
-  for (const r of webServerRoutes) {
-    if (r.kind === "exact" && pathname === r.path && r.path.length > bestLen) {
-      matched = r;
-      bestLen = r.path.length;
-    } else if (
-      r.kind !== "exact" &&
-      (pathname === r.path || pathname.startsWith(r.path.endsWith("/") ? r.path : `${r.path}/`)) &&
-      r.path.length > bestLen
-    ) {
-      matched = r;
-      bestLen = r.path.length;
-    }
-  }
-  if (!matched) {
-    return {
-      status: 404,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ok: false, error: `No virtual webServer route for ${pathname}` }),
-      is_base64: false,
-    };
-  }
-
-  const reqListeners = new Map();
-  const req = {
-    method,
-    url: rawPath,
-    headers: reqHeaders,
-    socket: { remoteAddress: "127.0.0.1" },
-    on(ev, fn) {
-      if (!reqListeners.has(ev)) reqListeners.set(ev, []);
-      reqListeners.get(ev).push(fn);
-      return req;
-    },
-    once(ev, fn) {
-      return req.on(ev, fn);
-    },
-    off(ev, fn) {
-      const arr = reqListeners.get(ev);
-      if (arr) {
-        const idx = arr.indexOf(fn);
-        if (idx >= 0) arr.splice(idx, 1);
-      }
-      return req;
-    },
-    removeListener(ev, fn) {
-      return req.off(ev, fn);
-    },
-    addListener(ev, fn) {
-      return req.on(ev, fn);
-    },
-    destroy() {},
-    async *[Symbol.asyncIterator]() {
-      if (bodyBuf.length > 0) yield bodyBuf;
-    },
-  };
-
-  let statusCode = 200;
-  const respHeaders = {};
-  const chunks = [];
-  let finished = false;
-  let resolveDone;
-  const donePromise = new Promise((resolve) => {
-    resolveDone = resolve;
-  });
-
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    resolveDone();
-  };
-
-  const res = {
-    get statusCode() {
-      return statusCode;
-    },
-    set statusCode(v) {
-      statusCode = Number(v) || 200;
-    },
-    headersSent: false,
-    writableEnded: false,
-    setHeader(k, v) {
-      respHeaders[String(k).toLowerCase()] = String(v);
-    },
-    getHeader(k) {
-      return respHeaders[String(k).toLowerCase()];
-    },
-    writeHead(code, hdrs) {
-      statusCode = Number(code) || 200;
-      if (hdrs && typeof hdrs === "object") {
-        for (const [k, v] of Object.entries(hdrs)) {
-          respHeaders[String(k).toLowerCase()] = String(v);
-        }
-      }
-      res.headersSent = true;
-      return res;
-    },
-    write(chunk) {
-      if (chunk != null) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf-8"));
-      }
-      return true;
-    },
-    end(chunk) {
-      if (chunk != null) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf-8"));
-      }
-      res.writableEnded = true;
-      finish();
-    },
-    on() {
-      return res;
-    },
-    once() {
-      return res;
-    },
-    off() {
-      return res;
-    },
-    addListener() {
-      return res;
-    },
-    removeListener() {
-      return res;
-    },
-    emit() {
-      return false;
-    },
-  };
-
-  setImmediate(() => {
-    if (bodyBuf.length > 0) {
-      for (const fn of reqListeners.get("data") || []) fn(bodyBuf);
-    }
-    for (const fn of reqListeners.get("end") || []) fn();
-  });
-
-  await Promise.race([
-    Promise.resolve(matched.handler(req, res)).then(() => donePromise),
-    new Promise((resolve) => setTimeout(resolve, 6000)),
-  ]);
-
-  const fullBuf = Buffer.concat(chunks);
-  const ct = String(respHeaders["content-type"] || "application/json").toLowerCase();
-  const isText =
-    ct.includes("json") || ct.includes("text") || ct.includes("javascript") || ct.includes("svg");
-  return {
-    status: statusCode,
-    headers: respHeaders,
-    body: isText ? fullBuf.toString("utf-8") : fullBuf.toString("base64"),
-    is_base64: !isText,
-  };
+  return dispatchVirtualHttpRequest(webServerRoutes, params);
 }
 
 async function handleRenderViews() {
@@ -959,6 +584,53 @@ async function handleRenderViews() {
     }
   }
   return { views };
+}
+
+const globalListeners = new Map();
+
+function emitGlobalEvent(event, ...args) {
+  const set = globalListeners.get(event);
+  if (!set) return;
+  for (const fn of set) {
+    try {
+      fn(...args);
+    } catch (_) {}
+  }
+}
+
+async function handleEmitEvent(params) {
+  const ev = String(params.event || "");
+  const payload = params.payload && typeof params.payload === "object" ? params.payload : {};
+  const sessionId = String(payload.thread_id || "");
+  const turnId = String(payload.turn_id || "");
+  const base = {
+    sessionId,
+    threadId: sessionId,
+    turnId,
+    threadTitle: String(payload.thread_title || ""),
+    workspace: String(payload.workspace || ""),
+    ...payload,
+  };
+
+  // Emit raw Tobi event + standard DSH equivalents so notification & pet plugins react natively.
+  emitGlobalEvent(ev, base);
+  emitGlobalEvent("session/event", { type: ev, ...base });
+
+  if (ev === "turn.started") {
+    emitGlobalEvent("agent/status", { status: "running", ...base });
+  } else if (ev === "turn.completed") {
+    emitGlobalEvent("agent/status", { status: "idle", ...base });
+    emitGlobalEvent("goal/changed", { status: "completed", ...base });
+  } else if (ev === "turn.error") {
+    emitGlobalEvent("agent/status", { status: "error", ...base });
+  } else if (ev === "approval.requested") {
+    emitGlobalEvent("approval/request", base);
+  } else if (ev === "question.requested") {
+    emitGlobalEvent("user-questions/request", base);
+  } else if (ev === "tool.after") {
+    emitGlobalEvent("tools/post-execute", base);
+  }
+  return { ok: true, forwarded: true, event: ev };
 }
 
 function sendResponse(id, result, error = null) {
@@ -1005,6 +677,9 @@ rl.on("line", async (line) => {
         break;
       case "render_views":
         result = await handleRenderViews();
+        break;
+      case "emit_event":
+        result = await handleEmitEvent(params);
         break;
       case "http_proxy":
         result = await handleHttpProxy(params);

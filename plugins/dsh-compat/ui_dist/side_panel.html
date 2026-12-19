@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>dsh Sandboxed Side Panel</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        background: var(--surface, transparent);
+        color: var(--on-surface, #1f2328);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+        font-size: 13px;
+      }
+      .sp-tabs {
+        display: flex;
+        gap: 6px;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--hairline, rgba(127, 127, 127, 0.2));
+        overflow-x: auto;
+        flex-shrink: 0;
+      }
+      .sp-tab {
+        padding: 4px 10px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .sp-tab.active {
+        background: rgba(127, 127, 127, 0.14);
+        border-color: rgba(127, 127, 127, 0.25);
+        font-weight: 600;
+      }
+      .sp-body {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        position: relative;
+      }
+      .sp-empty {
+        padding: 28px 16px;
+        text-align: center;
+        opacity: 0.65;
+        line-height: 1.6;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="sp-tabs" class="sp-tabs"></div>
+    <div id="sp-body" class="sp-body">
+      <div class="sp-empty">暂无已启用的 dsh 右侧栏标签页。<br />启用带有 <code>sidebarRightTabs</code> 的 dsh 插件后会自动出现在此处。</div>
+    </div>
+    <script src="vendor/preact.umd.js"></script>
+    <script src="vendor/preact-hooks.umd.js"></script>
+    <script src="vendor/preact-compat.umd.js"></script>
+    <script src="vendor/preact-jsx-runtime.umd.js"></script>
+    <script src="dsh_client_runtime.js"></script>
+    <script src="side_panel.js"></script>
+  </body>
+</html>
