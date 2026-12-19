@@ -106,6 +106,42 @@
     var inCode = false;
     var codeBuf = [];
     var badgeBuf = [];
+    var tableBuf = [];
+
+    function parseTableCells(line) {
+      var s = String(line || "").trim();
+      if (s.charAt(0) === "|") s = s.slice(1);
+      if (s.charAt(s.length - 1) === "|") s = s.slice(0, -1);
+      return s.split("|").map(function (c) { return c.trim(); });
+    }
+
+    function isTableSepLine(line) {
+      var cells = parseTableCells(line);
+      if (!cells.length) return false;
+      return cells.every(function (c) { return /^:?-{2,}:?$/.test(c); });
+    }
+
+    function flushTable() {
+      if (!tableBuf.length) return;
+      if (tableBuf.length >= 2 && isTableSepLine(tableBuf[1])) {
+        var headers = parseTableCells(tableBuf[0]);
+        var rows = tableBuf.slice(2).map(parseTableCells);
+        var thead = "<thead><tr>" + headers.map(function (h) { return "<th>" + renderInlineMd(h) + "</th>"; }).join("") + "</tr></thead>";
+        var tbody = "<tbody>" + rows.map(function (r) {
+          var tds = [];
+          for (var c = 0; c < Math.max(headers.length, r.length); c += 1) {
+            tds.push("<td>" + renderInlineMd(r[c] || "") + "</td>");
+          }
+          return "<tr>" + tds.join("") + "</tr>";
+        }).join("") + "</tbody>";
+        out.push('<div class="md-table-wrap"><table class="md-table">' + thead + tbody + "</table></div>");
+      } else {
+        for (var k = 0; k < tableBuf.length; k += 1) {
+          out.push("<p>" + renderInlineMd(tableBuf[k]) + "</p>");
+        }
+      }
+      tableBuf = [];
+    }
 
     function flushBadges() {
       if (!badgeBuf.length) return;
@@ -126,6 +162,7 @@
       var t = rawLine.trim();
 
       if (t.indexOf("```") === 0) {
+        flushTable();
         flushBadges();
         if (inCode) {
           out.push('<pre class="code-output">' + esc(codeBuf.join("\n")) + "</pre>");
@@ -143,6 +180,7 @@
 
       // Extract alt labels from HTML <img ... alt="..."> or Markdown ![alt](url) badges
       if (/<img\b/i.test(t) || /^\[?!\[[^\]]*\]\([^)]+\)/.test(t)) {
+        flushTable();
         var altMatch;
         var imgRe = /alt=["']([^"']+)["']/gi;
         while ((altMatch = imgRe.exec(t)) !== null) {
@@ -158,7 +196,10 @@
       // Skip pure HTML wrapper/tag lines (<p>, </p>, <div>, <a href...>, <br>, <picture>, etc.)
       var strippedHtml = t.replace(/<\/?[a-zA-Z][^>]*>/g, "").trim();
       if (!strippedHtml) {
-        if (!t) flushBadges();
+        if (!t) {
+          flushTable();
+          flushBadges();
+        }
         continue;
       }
       if (/^<\/?(?:p|div|a|img|br|hr|picture|source|table|tr|td|th|thead|tbody|span)\b/i.test(t) && strippedHtml.length < 3) {
@@ -167,6 +208,13 @@
 
       flushBadges();
       t = strippedHtml;
+
+      // GFM pipe tables
+      if (t.indexOf("|") !== -1 && (/^\|.*\|$/.test(t) || (tableBuf.length > 0 && /\|/.test(t)))) {
+        tableBuf.push(t);
+        continue;
+      }
+      flushTable();
 
       if (/^---+$/.test(t) || /^\*\*\*+$/.test(t)) {
         out.push('<hr class="md-hr" />');
@@ -184,6 +232,7 @@
         out.push("<p>" + renderInlineMd(t) + "</p>");
       }
     }
+    flushTable();
     flushBadges();
     if (inCode && codeBuf.length) {
       out.push('<pre class="code-output">' + esc(codeBuf.join("\n")) + "</pre>");
