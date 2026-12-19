@@ -119,6 +119,28 @@
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
 
+    function addRect(x, y, w, h) {
+      if (w <= 0 || h <= 0) return;
+      var r2 = x + w;
+      var b2 = y + h;
+      // Skip if already completely covered by an existing rect (prevents child elements
+      // inside open panels like CDP Browser from exhausting the 32-rect host limit).
+      for (var i = 0; i < rects.length; i += 1) {
+        var existing = rects[i];
+        if (x >= existing.x && y >= existing.y && r2 <= existing.x + existing.w && b2 <= existing.y + existing.h) {
+          return;
+        }
+      }
+      // Drop any previously added smaller rects completely covered by this larger rect.
+      for (var j = rects.length - 1; j >= 0; j -= 1) {
+        var prev = rects[j];
+        if (prev.x >= x && prev.y >= y && prev.x + prev.w <= r2 && prev.y + prev.h <= b2) {
+          rects.splice(j, 1);
+        }
+      }
+      rects.push({ x: x, y: y, w: w, h: h });
+    }
+
     function visit(parent, depth) {
       if (!parent || !parent.children || depth > 12) return;
       for (var c = 0; c < parent.children.length; c += 1) {
@@ -154,9 +176,7 @@
         var y = Math.max(0, Math.floor(rect.top - SHADOW_PAD));
         var right = Math.min(vw > 0 ? vw : rect.right + SHADOW_PAD, Math.ceil(rect.right + SHADOW_PAD));
         var bottom = Math.min(vh > 0 ? vh : rect.bottom + SHADOW_PAD, Math.ceil(rect.bottom + SHADOW_PAD));
-        var w = right - x;
-        var h = bottom - y;
-        if (w > 0 && h > 0) rects.push({ x: x, y: y, w: w, h: h });
+        addRect(x, y, right - x, bottom - y);
         // Also visit children in case a visible widget has overflow/absolute children (e.g. speech bubble above pet)
         if (el.children && el.children.length > 0 && depth < 6) {
           visit(el, depth + 1);
