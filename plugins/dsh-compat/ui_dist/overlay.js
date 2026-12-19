@@ -131,10 +131,20 @@
         var isPassThrough = st.pointerEvents === "none";
         var isZeroBox = rect.width <= 4 || rect.height <= 4;
         var isFullViewport = vw > 0 && vh > 0 && rect.width >= vw * 0.85 && rect.height >= vh * 0.85;
+        var hasVisibleChrome =
+          (st.backgroundColor && st.backgroundColor !== "rgba(0, 0, 0, 0)" && st.backgroundColor !== "transparent") ||
+          (st.boxShadow && st.boxShadow !== "none") ||
+          (parseFloat(st.borderTopWidth || "0") > 0) ||
+          el.tagName === "IMG" ||
+          el.tagName === "VIDEO" ||
+          el.tagName === "CANVAS" ||
+          el.tagName === "SVG";
 
-        // Never turn a pointer-events:none stage, slot wrapper, zero-size wrapper,
-        // or full-viewport backdrop into a clickable hit rect; drill into interactive children.
-        if (isPassThrough || isSlotWrapper || isZeroBox || isFullViewport) {
+        // Never turn a full-viewport backdrop, slot wrapper, zero-size wrapper, or
+        // transparent pointer-events:none stage into a hit rect; drill into children.
+        // Keep small visible pointer-events:none elements (like pet speech bubbles)
+        // in the clip-path so they are not visually cropped!
+        if (isSlotWrapper || isZeroBox || isFullViewport || (isPassThrough && !hasVisibleChrome)) {
           visit(el, depth + 1);
           continue;
         }
@@ -147,6 +157,10 @@
         var w = right - x;
         var h = bottom - y;
         if (w > 0 && h > 0) rects.push({ x: x, y: y, w: w, h: h });
+        // Also visit children in case a visible widget has overflow/absolute children (e.g. speech bubble above pet)
+        if (el.children && el.children.length > 0 && depth < 6) {
+          visit(el, depth + 1);
+        }
       }
     }
 

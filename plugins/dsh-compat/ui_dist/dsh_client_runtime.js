@@ -160,16 +160,25 @@
     var proxied = await callPluginRpc("http_proxy", { method: method, path: path, headers: headers, body: body });
     var respBody = proxied.body || "";
     if (proxied.blob_id && proxied.total_len && respBody.length < proxied.total_len) {
-      var parts = [respBody];
-      var off = proxied.next_offset || respBody.length;
-      while (off < proxied.total_len) {
-        var ch = await callPluginRpc("http_proxy_chunk", { blob_id: proxied.blob_id, offset: off }, 15000);
-        if (!ch || !ch.chunk) break;
-        parts.push(ch.chunk);
-        off = ch.next_offset || (off + ch.chunk.length);
-        if (ch.eof) break;
+      var chunkLen = proxied.chunk_len || 46000;
+      var offsets = [];
+      for (var off = proxied.next_offset || respBody.length; off < proxied.total_len; off += chunkLen) {
+        offsets.push(off);
       }
-      respBody = parts.join("");
+      var fetchedChunks = new Array(offsets.length);
+      var CONCURRENCY = 4;
+      for (var batch = 0; batch < offsets.length; batch += CONCURRENCY) {
+        var slice = offsets.slice(batch, batch + CONCURRENCY);
+        var results = await Promise.all(
+          slice.map(function (o) {
+            return callPluginRpc("http_proxy_chunk", { blob_id: proxied.blob_id, offset: o, length: chunkLen }, 15000);
+          })
+        );
+        for (var rIdx = 0; rIdx < results.length; rIdx += 1) {
+          fetchedChunks[batch + rIdx] = (results[rIdx] && results[rIdx].chunk) || "";
+        }
+      }
+      respBody = respBody + fetchedChunks.join("");
     }
     if (proxied.is_base64 && respBody) {
       var bin = atob(respBody);
@@ -306,21 +315,24 @@
       styleEl.textContent = sanitized;
     }
     if (!found.length) return;
-    Promise.all(found.map(function (item) {
-      return fetchFontAsDataUrl(item.vPath).then(function (dataUrl) {
-        return { token: item.token, dataUrl: dataUrl };
-      });
-    })).then(function (results) {
-      var updated = styleEl.textContent || "";
-      var changed = false;
-      for (var i = 0; i < results.length; i += 1) {
-        if (results[i].dataUrl) {
-          updated = updated.replace('local("' + results[i].token + '")', 'url("' + results[i].dataUrl + '")');
-          changed = true;
+    // Defer large font fetches slightly so first-paint media (e.g. pet idle .webm) loads immediately
+    setTimeout(function () {
+      Promise.all(found.map(function (item) {
+        return fetchFontAsDataUrl(item.vPath).then(function (dataUrl) {
+          return { token: item.token, dataUrl: dataUrl };
+        });
+      })).then(function (results) {
+        var updated = styleEl.textContent || "";
+        var changed = false;
+        for (var i = 0; i < results.length; i += 1) {
+          if (results[i].dataUrl) {
+            updated = updated.replace('local("' + results[i].token + '")', 'url("' + results[i].dataUrl + '")');
+            changed = true;
+          }
         }
-      }
-      if (changed) styleEl.textContent = updated;
-    });
+        if (changed) styleEl.textContent = updated;
+      });
+    }, 1200);
   }
 
   // Intercept <style> insertion synchronously before the browser fires a 404/CORS font request

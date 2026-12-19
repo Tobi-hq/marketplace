@@ -651,7 +651,7 @@ async def rpc_http_proxy_chunk(ctx: RpcContext, params: dict[str, Any]) -> dict[
     return manager.read_http_proxy_chunk(
         str(params.get("blob_id") or ""),
         offset=int(params.get("offset") or 0),
-        length=int(params.get("length") or 36_000),
+        length=int(params.get("length") or 46_000),
     )
 
 
