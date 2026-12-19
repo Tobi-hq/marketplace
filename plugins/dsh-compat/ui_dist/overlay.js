@@ -182,7 +182,7 @@
         if (parseFloat(st.opacity || "1") <= 0.02) continue;
 
         var hasShadow = Boolean(st.boxShadow && st.boxShadow !== "none");
-        var pad = hasShadow ? 24 : 4;
+        var pad = hasShadow ? 42 : 4;
         var x = Math.max(0, Math.floor(rect.left - pad));
         var y = Math.max(0, Math.floor(rect.top - pad));
         var right = Math.min(vw > 0 ? vw : rect.right + pad, Math.ceil(rect.right + pad));
