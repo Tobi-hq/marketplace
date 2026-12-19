@@ -848,6 +848,8 @@ class DshBridgeManager:
         path: str = "/",
         headers: dict[str, str] | None = None,
         body: str = "",
+        session_id: str | None = None,
+        cwd: str | None = None,
         timeout: float = 15.0,
     ) -> dict[str, Any]:
         """Forward a virtual HTTP request to a plugin's in-memory ``ctx.webServer`` route."""
@@ -858,16 +860,17 @@ class DshBridgeManager:
                 "body": json.dumps({"ok": False, "error": "dsh bridge worker not running"}),
                 "is_base64": False,
             }
-        res = await self._rpc(
-            "http_proxy",
-            {
-                "method": method,
-                "path": path,
-                "headers": headers or {},
-                "body": body,
-            },
-            timeout=timeout,
-        )
+        rpc_params: dict[str, Any] = {
+            "method": method,
+            "path": path,
+            "headers": headers or {},
+            "body": body,
+        }
+        if session_id:
+            rpc_params["session_id"] = session_id
+        if cwd:
+            rpc_params["cwd"] = cwd
+        res = await self._rpc("http_proxy", rpc_params, timeout=timeout)
         # Keep each JSON-RPC frame safely below 64KB StreamReader ceiling;
         # spill larger payloads (e.g. .webm/.png animations) into chunked retrieval.
         raw_body = str(res.get("body") or "")

@@ -651,11 +651,20 @@ async def rpc_remove(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
 @app.rpc("http_proxy")
 async def rpc_http_proxy(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     cfg = _extract_settings(ctx)
+    session_id = str(params.get("session_id") or getattr(ctx, "thread_id", "") or "")
+    cwd = str(
+        params.get("cwd")
+        or getattr(ctx, "workspace", "")
+        or getattr(ctx, "workspace_root", "")
+        or ""
+    )
     return await manager.http_proxy(
         method=str(params.get("method") or "GET"),
         path=str(params.get("path") or "/"),
         headers=params.get("headers") if isinstance(params.get("headers"), dict) else {},
         body=str(params.get("body") or ""),
+        session_id=session_id or None,
+        cwd=cwd or None,
         timeout=min(cfg["timeout"], 15.0),
     )
 

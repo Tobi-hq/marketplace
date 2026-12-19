@@ -39,6 +39,7 @@
   var pending = {};
   var shortcutHandlers = {}; // id -> fn
   var sessionCache = { byId: {}, items: [], listeners: [] };
+  var activeContext = { threadId: "", workspace: "" };
   var latestAssetBaseUrl = "";
 
   function updateAssetBaseFromUrl(urlStr) {
@@ -112,6 +113,11 @@
       if (d.theme) document.documentElement.setAttribute("data-theme", String(d.theme));
       return;
     }
+    if (d.type === "tobi:context") {
+      if (d.thread_id || d.threadId) activeContext.threadId = String(d.thread_id || d.threadId);
+      if (d.workspace || d.workspace_root) activeContext.workspace = String(d.workspace || d.workspace_root);
+      return;
+    }
     if (d.type === "tobi:token_refreshed" && d.url) {
       updateAssetBaseFromUrl(String(d.url));
       return;
@@ -157,7 +163,16 @@
     if (init && init.body != null) {
       body = typeof init.body === "string" ? init.body : JSON.stringify(init.body);
     }
-    var proxied = await callPluginRpc("http_proxy", { method: method, path: path, headers: headers, body: body });
+    var sessRow = activeContext.threadId && sessionCache.byId[activeContext.threadId];
+    var resolvedCwd = activeContext.workspace || (sessRow && sessRow.workspace) || "";
+    var proxied = await callPluginRpc("http_proxy", {
+      method: method,
+      path: path,
+      headers: headers,
+      body: body,
+      session_id: activeContext.threadId || "",
+      cwd: resolvedCwd,
+    });
     var respBody = proxied.body || "";
     if (proxied.blob_id && proxied.total_len && respBody.length < proxied.total_len) {
       var chunkLen = proxied.chunk_len || 46000;

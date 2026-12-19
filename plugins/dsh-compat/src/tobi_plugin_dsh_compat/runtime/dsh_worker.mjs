@@ -717,6 +717,9 @@ async function handleInvokeCommand(params) {
 }
 
 async function handleHttpProxy(params) {
+  if (params && (params.session_id || params.cwd)) {
+    upsertLiveSession(params.session_id, params.cwd);
+  }
   return dispatchVirtualHttpRequest(webServerRoutes, params);
 }
 
