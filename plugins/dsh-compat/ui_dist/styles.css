@@ -1094,3 +1094,86 @@ code {
 .md-table tbody tr:hover td {
   background: var(--surface-high);
 }
+
+/* Standard DSH --dsw-alias-* tokens for mounted settings.section components */
+:root {
+  --dsw-alias-bg-base: var(--surface, #ffffff);
+  --dsw-alias-bg-layer-1: var(--surface-elevated, #ffffff);
+  --dsw-alias-bg-layer-2: var(--surface-high, #f4f4f6);
+  --dsw-alias-bg-layer-3: #ebebf0;
+  --dsw-alias-bg-overlay: var(--surface-elevated, #ffffff);
+  --dsw-alias-border-l1: var(--border, rgba(0, 0, 0, 0.08));
+  --dsw-alias-border-l2: var(--border, rgba(0, 0, 0, 0.14));
+  --dsw-alias-border-l3: rgba(0, 0, 0, 0.22);
+  --dsw-alias-label-primary: var(--fg, #18181b);
+  --dsw-alias-label-secondary: var(--fg-muted, #52525b);
+  --dsw-alias-label-tertiary: var(--fg-muted, #71717a);
+  --dsw-alias-brand-primary: var(--accent, #2563eb);
+  --dsw-alias-brand-primary-hover: #1d4ed8;
+  --dsw-alias-interactive-bg-hover: rgba(0, 0, 0, 0.06);
+  --dsw-alias-interactive-bg-active: rgba(0, 0, 0, 0.1);
+  --dsw-alias-state-error-primary: #dc2626;
+  --dsw-alias-state-success-primary: #16a34a;
+}
+
+[data-theme="dark"] {
+  --dsw-alias-bg-base: var(--surface, #18181b);
+  --dsw-alias-bg-layer-1: var(--surface-elevated, #222226);
+  --dsw-alias-bg-layer-2: var(--surface-high, #2c2c32);
+  --dsw-alias-bg-layer-3: #36363e;
+  --dsw-alias-bg-overlay: var(--surface-elevated, #222226);
+  --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.22);
+  --dsw-alias-label-primary: var(--fg, #f4f4f5);
+  --dsw-alias-label-secondary: #a1a1aa;
+  --dsw-alias-label-tertiary: #71717a;
+  --dsw-alias-brand-primary: var(--accent, #3b82f6);
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+}
+
+/* Isolate body from any stray overlay DOM injected by client scripts loaded for settings.section */
+body > :not(#app):not(#modal-backdrop) {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+.comp-settings-head {
+  margin-bottom: 16px;
+}
+
+.comp-settings-head h1 {
+  margin: 0 0 6px;
+  font-size: 20px;
+}
+
+.comp-settings-mount {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.comp-settings-section {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.component-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.component-title-btn:hover {
+  color: var(--accent);
+}

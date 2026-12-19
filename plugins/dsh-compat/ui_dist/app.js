@@ -455,10 +455,13 @@
           '<div class="component-card">' +
           '<div class="component-top">' +
           "<div>" +
-          '<div class="strong">' + esc(c.plugin_id) + "</div>" +
+          '<button class="component-title-btn" data-open-comp-settings="' + esc(c.plugin_id) + '" type="button">' +
+          esc(c.plugin_id) +
+          ' <span class="muted">›</span></button>' +
           '<div class="muted small mono">' + esc(c.entry_path) + "</div>" +
           "</div>" +
           '<div class="plugin-row-right">' +
+          '<button class="btn btn-secondary btn-sm" data-open-comp-settings="' + esc(c.plugin_id) + '" type="button">组件设置</button>' +
           '<span class="status-dot-label ' + (c.running ? "running" : "") + '"><span class="status-dot"></span>' + (c.running ? "运行中" : "已停用") + "</span>" +
           '<label class="switch">' +
           '<input type="checkbox" data-toggle-comp="' + esc(c.plugin_id) + '"' + (c.running ? " checked" : "") + " />" +
@@ -499,6 +502,18 @@
       '<div class="source-row"><span class="source-key">SHA-256</span><span class="source-val mono">' + esc(bundle.sha256 || "") + "</span></div>" +
       "</div>" +
       "</section>";
+
+    $detailContent.querySelectorAll("[data-open-comp-settings]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var pid = btn.getAttribute("data-open-comp-settings");
+        var comp = comps.find(function (x) { return x.plugin_id === pid; });
+        if (comp && window.TobiDshComponentSettings) {
+          window.TobiDshComponentSettings.open(bundle, comp, {
+            onBack: function () { refreshAll(); },
+          });
+        }
+      });
+    });
 
     $detailContent.querySelectorAll("[data-toggle-comp]").forEach(function (inp) {
       inp.addEventListener("change", async function () {

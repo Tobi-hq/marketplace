@@ -79,6 +79,18 @@
         <div id="detail-content"></div>
       </div>
 
+      <!-- COMPONENT CUSTOM SETTINGS VIEW (settings.section) -->
+      <div id="component-settings-view" class="hidden">
+        <div class="detail-topbar">
+          <button id="btn-back-detail" class="btn btn-secondary btn-sm" type="button">← 返回插件详情</button>
+        </div>
+        <div class="comp-settings-head">
+          <h1 id="comp-settings-title">组件设置</h1>
+          <p id="comp-settings-sub" class="subtitle"></p>
+        </div>
+        <div id="component-settings-mount" class="comp-settings-mount"></div>
+      </div>
+
       <!-- INLINE TOOL RUNNER -->
       <section id="tool-runner-section" class="section hidden">
         <div class="section-head">
@@ -193,6 +205,12 @@
       </div>
     </div>
 
+    <script src="vendor/preact.umd.js"></script>
+    <script src="vendor/preact-hooks.umd.js"></script>
+    <script src="vendor/preact-compat.umd.js"></script>
+    <script src="vendor/preact-jsx-runtime.umd.js"></script>
+    <script src="dsh_client_runtime.js"></script>
+    <script src="component_settings.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
