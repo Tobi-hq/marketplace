@@ -18,6 +18,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -279,6 +281,7 @@ class DshBridgeManager:
         self._node_version: str | None = None
         self._node_path: str | None = None
         self._restored_once = False
+        self._install_jobs: dict[str, dict[str, Any]] = {}
 
     @property
     def trusted_pins(self) -> dict[str, str]:
@@ -395,6 +398,171 @@ class DshBridgeManager:
             "ignore_scripts": True,
             "audit": report.model_dump(),
             "record": record,
+        }
+
+    def start_install_job(
+        self,
+        package_spec: str,
+        *,
+        pinned_abi: str = "1",
+        node_executable: str = "",
+        registry: str = "",
+        bundles_dir: Path | None = None,
+        timeout: float = 240.0,
+    ) -> dict[str, Any]:
+        """Start a non-blocking npm install job with live log streaming."""
+        spec = package_spec.strip()
+        if not spec:
+            raise ValueError("package_spec is required")
+        npm_bin = resolve_npm_binary(node_executable)
+        if not npm_bin:
+            raise RuntimeError(
+                "npm binary not found. Install Node.js >= 20 or set "
+                "'node_executable' in the dsh-compat plugin settings page."
+            )
+
+        job_id = uuid.uuid4().hex[:12]
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "package_spec": spec,
+            "status": "running",
+            "started_at": time.monotonic(),
+            "finished_at": None,
+            "logs": [f"$ npm install --ignore-scripts --legacy-peer-deps {spec}"],
+            "result": None,
+            "error": None,
+        }
+        # Keep only the 16 most recent jobs in memory
+        if len(self._install_jobs) >= 16:
+            oldest = next(iter(self._install_jobs))
+            self._install_jobs.pop(oldest, None)
+        self._install_jobs[job_id] = job
+
+        async def _runner() -> None:
+            def _append_log(line: str) -> None:
+                text_line = line.rstrip("\r\n")
+                if not text_line:
+                    return
+                logs: list[str] = job["logs"]
+                logs.append(text_line[:400])
+                if len(logs) > 200:
+                    del logs[: len(logs) - 200]
+
+            try:
+                root = (bundles_dir or self._bundles_dir or default_bundles_dir()).expanduser().resolve()
+                install_dir = root / _slugify_package_spec(spec)
+                install_dir.mkdir(parents=True, exist_ok=True)
+                pkg_json = install_dir / "package.json"
+                if not pkg_json.is_file():
+                    pkg_json.write_text(
+                        json.dumps({"name": "tobi-dsh-bundle-env", "private": True, "version": "1.0.0"}),
+                        encoding="utf-8",
+                    )
+
+                node_bin = resolve_node_binary(node_executable)
+                extra_dir = str(Path(node_bin).parent) if node_bin else str(Path(npm_bin).parent)
+                env = build_scrubbed_worker_env(extra_path_dir=extra_dir)
+                creationflags = (
+                    getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+                )
+
+                cmd_args = [
+                    npm_bin,
+                    "install",
+                    "--loglevel=http",
+                    "--no-audit",
+                    "--no-fund",
+                    "--omit=dev",
+                    "--ignore-scripts",
+                    "--legacy-peer-deps",
+                ]
+                reg = registry.strip()
+                if reg and reg.startswith("https://"):
+                    cmd_args.extend(["--registry", reg])
+                cmd_args.append(spec)
+
+                _append_log(f"[tobi] target dir: {install_dir}")
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd_args,
+                    cwd=str(install_dir),
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                    creationflags=creationflags,
+                )
+
+                async def _drain() -> None:
+                    assert proc.stdout is not None
+                    while True:
+                        raw_line = await proc.stdout.readline()
+                        if not raw_line:
+                            break
+                        _append_log(raw_line.decode("utf-8", errors="ignore"))
+
+                try:
+                    await asyncio.wait_for(asyncio.gather(_drain(), proc.wait()), timeout=timeout)
+                except TimeoutError as exc:
+                    proc.kill()
+                    await proc.wait()
+                    raise RuntimeError(f"npm install timed out after {timeout:.0f}s for '{spec}'") from exc
+
+                if proc.returncode != 0:
+                    tail = "\n".join(job["logs"][-12:])
+                    raise RuntimeError(f"npm install failed ({proc.returncode}):\n{tail}")
+
+                _append_log("[tobi] resolving manifest & running static security audit...")
+                installed_pkg = _extract_installed_pkg_dir(install_dir)
+                spec_obj = resolve_dsh_source(installed_pkg, pinned_abi=pinned_abi)
+                report = self.audit_source(installed_pkg, pinned_abi=pinned_abi)
+                install_cmd = " ".join(cmd_args)
+                record = self._registry.upsert(
+                    spec_obj,
+                    package_spec=spec,
+                    install_dir=str(install_dir),
+                    install_cmd=install_cmd,
+                    registry_url=reg or "https://registry.npmjs.org",
+                    audit=report.model_dump(),
+                )
+                _append_log(
+                    f"[tobi] ready: {record.get('name', spec)}@{record.get('version', '0.0.0')} "
+                    f"(sha256={report.sha256[:12]}...)"
+                )
+                job["result"] = {
+                    "ok": True,
+                    "package_spec": spec,
+                    "install_dir": str(install_dir),
+                    "install_cmd": install_cmd,
+                    "package_path": str(installed_pkg),
+                    "ignore_scripts": True,
+                    "audit": report.model_dump(),
+                    "record": record,
+                }
+                job["status"] = "done"
+            except Exception as exc:
+                _append_log(f"[error] {exc}")
+                job["error"] = str(exc)
+                job["status"] = "error"
+            finally:
+                job["finished_at"] = time.monotonic()
+
+        asyncio.create_task(_runner())
+        return self.get_install_job(job_id)
+
+    def get_install_job(self, job_id: str) -> dict[str, Any]:
+        job = self._install_jobs.get(job_id)
+        if not job:
+            raise KeyError(f"Install job not found: {job_id}")
+        end = job["finished_at"] or time.monotonic()
+        return {
+            "ok": True,
+            "job_id": job["job_id"],
+            "package_spec": job["package_spec"],
+            "status": job["status"],
+            "elapsed_s": round(max(0.0, end - job["started_at"]), 1),
+            "logs": list(job["logs"][-120:]),
+            "result": job["result"],
+            "error": job["error"],
         }
 
     async def ensure_worker(

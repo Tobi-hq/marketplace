@@ -563,6 +563,8 @@
     $footDone.classList.add("hidden");
     $modalError.classList.add("hidden");
     $modalDoneError.classList.add("hidden");
+    var $logWrap = document.getElementById("modal-log-wrap");
+    if ($logWrap) $logWrap.classList.add("hidden");
     $modal.classList.remove("hidden");
     $inputSpec.focus();
   }
@@ -650,14 +652,52 @@
       $modalError.classList.remove("hidden");
       return;
     }
+    var $logWrap = document.getElementById("modal-log-wrap");
+    var $logStatus = document.getElementById("modal-log-status");
+    var $logElapsed = document.getElementById("modal-log-elapsed");
+    var $logOutput = document.getElementById("modal-log-output");
+
     $modalError.classList.add("hidden");
+    if ($logWrap) {
+      $logWrap.classList.remove("hidden");
+      $logStatus.textContent = "正在拉取并安装 " + spec + " …";
+      $logElapsed.textContent = "0.0s";
+      $logOutput.textContent = "$ npm install --ignore-scripts --legacy-peer-deps " + spec;
+    }
     setModalBusy(true, "安装中 (--ignore-scripts)…");
     try {
-      var res = await callRpc(
-        "install",
+      var started = await callRpc(
+        "install_start",
         { package_spec: spec, registry: $selectRegistry.value },
-        120000
+        15000
       );
+      var jobId = started && started.job_id;
+      if (!jobId) throw new Error("未能启动安装任务");
+
+      var job = started;
+      while (job.status === "running") {
+        if ($logWrap) {
+          $logElapsed.textContent = String((job.elapsed_s || 0).toFixed ? job.elapsed_s.toFixed(1) : job.elapsed_s) + "s";
+          $logOutput.textContent = (job.logs || []).join("\n");
+          $logOutput.scrollTop = $logOutput.scrollHeight;
+        }
+        await new Promise(function (r) { setTimeout(r, 450); });
+        job = await callRpc("install_status", { job_id: jobId }, 15000);
+      }
+
+      if ($logWrap) {
+        $logElapsed.textContent = String((job.elapsed_s || 0).toFixed ? job.elapsed_s.toFixed(1) : job.elapsed_s) + "s";
+        $logOutput.textContent = (job.logs || []).join("\n");
+        $logOutput.scrollTop = $logOutput.scrollHeight;
+      }
+
+      if (job.status !== "done" || !job.result) {
+        if ($logStatus) $logStatus.textContent = "安装失败";
+        throw new Error(job.error || "安装失败");
+      }
+
+      if ($logStatus) $logStatus.textContent = "安装并审计完成";
+      var res = job.result;
       var rec = res.record || {};
       var audit = res.audit || {};
       showModalDoneStep({

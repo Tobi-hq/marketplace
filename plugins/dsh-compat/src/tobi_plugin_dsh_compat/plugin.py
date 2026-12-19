@@ -510,6 +510,38 @@ async def rpc_install(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]
     }
 
 
+@app.rpc("install_start")
+async def rpc_install_start(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    cfg = _extract_settings(ctx)
+    return manager.start_install_job(
+        str(params.get("package_spec") or ""),
+        pinned_abi=cfg["pinned_abi"],
+        node_executable=cfg["node_executable"],
+        registry=str(params.get("registry") or ""),
+        timeout=max(cfg["timeout"], 240.0),
+    )
+
+
+@app.rpc("install_status")
+async def rpc_install_status(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    del ctx
+    job = manager.get_install_job(str(params.get("job_id") or ""))
+    res = job.get("result")
+    if isinstance(res, dict) and isinstance(res.get("record"), dict):
+        rec = dict(res["record"])
+        rec.pop("readme_markdown", None)
+        job = dict(job)
+        job["result"] = {
+            "ok": True,
+            "package_spec": res["package_spec"],
+            "package_path": res["package_path"],
+            "install_cmd": res.get("install_cmd", ""),
+            "audit": res["audit"],
+            "record": rec,
+        }
+    return job
+
+
 @app.rpc("registry")
 async def rpc_registry(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     del params
