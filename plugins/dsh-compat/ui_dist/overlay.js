@@ -46,6 +46,7 @@
   var nextId = 1;
   var pending = {};
   var mountedClients = {}; // source_path -> { sha256, disposers: [], scriptEl }
+  var failedClients = {}; // source_path -> sha256 (avoid spamming notify every 6s)
 
   function postToHost(payload) {
     if (window.parent && window.parent !== window) {
@@ -111,6 +112,10 @@
     }
     var path =
       urlStr.indexOf("/") === 0 ? urlStr : new URL(urlStr).pathname + new URL(urlStr).search;
+    // Strip Tobi's /plugin-ui/<token>/<pub>/<name>/<view>/overlay.html prefix if a plugin
+    // derives routes from document.baseURI (e.g. dsh-pet's mountPrefixOf(document.baseURI)).
+    path = path.replace(/^\/plugin-ui\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/?#]+/, "");
+    if (!path || path.charAt(0) !== "/") path = "/" + path;
     var method = (init && init.method) || (input && input.method) || "GET";
     var headers = {};
     if (init && init.headers) {
@@ -202,13 +207,105 @@
   };
 
   function createVirtualClientContext(disposers) {
+    var localeDicts = {};
+    var services = {};
+    var slotHosts = [];
+
+    function mountOverlayComponent(Comp) {
+      if (typeof Comp !== "function") return function () {};
+      var host = document.createElement("div");
+      host.setAttribute("data-dsh-slot", "shell.overlay");
+      document.body.appendChild(host);
+      slotHosts.push(host);
+      var cleanups = [];
+      var prevEffect = reactStub.useEffect;
+      var prevRef = reactStub.useRef;
+      try {
+        // Minimal single-pass hook runner so thin wrapper components like BaifanLayer
+        // (useRef + useEffect -> mount(ctx, ref.current)) mount cleanly into `host`.
+        var refs = [];
+        reactStub.useRef = function (init) {
+          var r = { current: init == null ? host : init };
+          refs.push(r);
+          return r;
+        };
+        var effects = [];
+        reactStub.useEffect = function (fn) {
+          if (typeof fn === "function") effects.push(fn);
+        };
+        Comp({});
+        for (var i = 0; i < effects.length; i += 1) {
+          try {
+            var c = effects[i]();
+            if (typeof c === "function") cleanups.push(c);
+          } catch (_) {}
+        }
+      } catch (_) {
+      } finally {
+        reactStub.useEffect = prevEffect;
+        reactStub.useRef = prevRef;
+      }
+      var dispose = function () {
+        for (var j = cleanups.length - 1; j >= 0; j -= 1) {
+          try {
+            cleanups[j]();
+          } catch (_) {}
+        }
+        if (host.parentNode) host.parentNode.removeChild(host);
+      };
+      disposers.push(dispose);
+      return dispose;
+    }
+
     var ctx = {
-      get: function () {
+      get: function (name) {
+        if (name && Object.prototype.hasOwnProperty.call(services, name)) return services[name];
         // Return undefined for betterSidebar so floating-watch overlays mount natively!
         return undefined;
       },
+      provide: function (name, value) {
+        if (name) services[name] = value;
+        return function () {
+          if (name) delete services[name];
+        };
+      },
       inject: function () {
         return ctx;
+      },
+      locale: {
+        register: function (ns, dicts) {
+          localeDicts[ns] = dicts || {};
+          return function () {
+            delete localeDicts[ns];
+          };
+        },
+        bind: function (ns) {
+          return function (key) {
+            var d = localeDicts[ns] || {};
+            var zh = d["zh-CN"] || d.zh || {};
+            var en = d["en-US"] || d.en || {};
+            return (zh && zh[key]) || (en && en[key]) || String(key || "");
+          };
+        },
+      },
+      slots: {
+        inject: function (_slotName, genFn) {
+          if (typeof genFn === "function") {
+            try {
+              var iter = genFn();
+              if (iter && typeof iter.next === "function") {
+                while (!iter.next().done) {}
+              }
+            } catch (_) {}
+          }
+          return function () {};
+        },
+        register: function (meta, Comp) {
+          if (meta && meta.name === "shell.overlay" && typeof Comp === "function") {
+            return mountOverlayComponent(Comp);
+          }
+          return function () {};
+        },
       },
       effect: function (fn) {
         if (typeof fn === "function") {
@@ -263,6 +360,7 @@
     var key = entry.source_path;
     if (!entry.staged_url) return;
     if (mountedClients[key] && mountedClients[key].sha256 === entry.sha256) return;
+    if (failedClients[key] && failedClients[key] === entry.sha256) return;
     unmountClient(key);
     lastLoadedModule = null;
     var disposers = [];
@@ -272,8 +370,10 @@
       if (mod && typeof mod.apply === "function") {
         await mod.apply(createVirtualClientContext(disposers));
         mountedClients[key] = { sha256: entry.sha256, disposers: disposers, scriptEl: scriptEl };
+        delete failedClients[key];
       }
     } catch (err) {
+      failedClients[key] = entry.sha256;
       postToHost({
         type: "tobi:notify",
         level: "warn",
@@ -293,6 +393,9 @@
       }
       Object.keys(mountedClients).forEach(function (k) {
         if (!activeKeys[k]) unmountClient(k);
+      });
+      Object.keys(failedClients).forEach(function (k) {
+        if (!activeKeys[k]) delete failedClients[k];
       });
       pushHitRects(true);
       setTimeout(function () {
@@ -315,11 +418,22 @@
 
   function collectVisibleHitRects() {
     var rects = [];
+    var candidates = [];
     var children = document.body ? document.body.children : [];
+    for (var c = 0; c < children.length; c += 1) {
+      var child = children[c];
+      if (child && child.hasAttribute && child.hasAttribute("data-dsh-slot")) {
+        for (var k = 0; k < child.children.length; k += 1) {
+          candidates.push(child.children[k]);
+        }
+      } else {
+        candidates.push(child);
+      }
+    }
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
-    for (var i = 0; i < children.length; i += 1) {
-      var el = children[i];
+    for (var i = 0; i < candidates.length; i += 1) {
+      var el = candidates[i];
       if (!el || el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.hidden) continue;
       var st = window.getComputedStyle(el);
       if (!st || st.display === "none" || st.visibility === "hidden") continue;
