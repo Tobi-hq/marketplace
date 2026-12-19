@@ -294,250 +294,102 @@
       Object.keys(mountedClients).forEach(function (k) {
         if (!activeKeys[k]) unmountClient(k);
       });
-      scheduleResizeCheck();
+      scheduleHitSync();
     } catch (_) {
       // keep polling quietly
     }
   }
 
-  // 4. Dynamic sandboxed overlay auto-sizing (posts clamped tobi:resize to Tobi Desktop)
-  var lastSentW = -1;
-  var lastSentH = -1;
-  var shrinkTimer = null;
-  var userPanelW = 408;
-  var userPanelH = null; // null = auto height (~320px default)
-  var isUserResizing = false;
+  // 4. Full-viewport click-through hit-region bridge (tobi:hit_rects)
+  //    The sandboxed iframe spans 100vw x 100vh so dsh client.js plugins get native
+  //    independent drag, detach, resize, and drawer layout with zero iframe resize flash,
+  //    while Tobi Desktop clips pointer hit-testing strictly to visible widget rects via
+  //    CSS clip-path: path(...), passing all other clicks straight through to Tobi Desktop.
+  var isPointerDown = false;
+  var lastHitSig = "";
+  var hitRaf = null;
+  var SHADOW_PAD = 36;
 
-  function sendSize(w, h, delayShrink) {
-    w = Math.round(w);
-    h = Math.round(h);
-    if (Math.abs(w - lastSentW) <= 1 && Math.abs(h - lastSentH) <= 1) return;
-    if (shrinkTimer) {
-      clearTimeout(shrinkTimer);
-      shrinkTimer = null;
-    }
-    var isShrinking = lastSentW > 0 && (w < lastSentW || h < lastSentH);
-    if (delayShrink && isShrinking && !isUserResizing) {
-      shrinkTimer = setTimeout(function () {
-        shrinkTimer = null;
-        lastSentW = w;
-        lastSentH = h;
-        postToHost({ type: "tobi:resize", width: w, height: h });
-      }, 280);
-      return;
-    }
-    lastSentW = w;
-    lastSentH = h;
-    postToHost({ type: "tobi:resize", width: w, height: h });
-  }
-
-  function isElVisible(el) {
-    if (!el || el.hidden) return false;
-    var st = window.getComputedStyle(el);
-    if (!st || st.display === "none" || st.visibility === "hidden") return false;
-    return true;
-  }
-
-  function computeDesiredSize() {
-    var fab = document.getElementById("dsh-ego-fab");
-    var panel = document.getElementById("dsh-ego-panel");
-    if (fab || panel) {
-      var panelOpen =
-        panel &&
-        isElVisible(panel) &&
-        (panel.classList.contains("dsh-ego-panel-open") || !panel.hidden);
-      if (panelOpen) {
-        var hasDrawer = panel.classList.contains("open-drawer");
-        var targetPanelW = hasDrawer ? Math.max(640, userPanelW) : userPanelW;
-        if (panel.style.width !== targetPanelW + "px") {
-          panel.style.width = targetPanelW + "px";
-        }
-        if (userPanelH !== null) {
-          if (panel.style.height !== userPanelH + "px") {
-            panel.style.height = userPanelH + "px";
-            panel.style.maxHeight = "none";
-          }
-        }
-        var targetPanelH = userPanelH !== null ? userPanelH : Math.max(hasDrawer ? 360 : 320, panel.offsetHeight || 320);
-        return { width: targetPanelW + 64, height: Math.max(460, targetPanelH + 128) };
-      }
-      if (fab && isElVisible(fab)) {
-        return { width: 96, height: 96 };
-      }
-    }
-
-    // Generic fallback for any other mounted dsh client.js floating widgets
-    var maxW = 0;
-    var maxH = 0;
+  function collectVisibleHitRects() {
+    var rects = [];
     var children = document.body ? document.body.children : [];
+    var vw = window.innerWidth || 0;
+    var vh = window.innerHeight || 0;
     for (var i = 0; i < children.length; i += 1) {
       var el = children[i];
-      if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || !isElVisible(el)) continue;
+      if (!el || el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.hidden) continue;
+      var st = window.getComputedStyle(el);
+      if (!st || st.display === "none" || st.visibility === "hidden") continue;
+      if (st.pointerEvents === "none" && parseFloat(st.opacity || "1") <= 0.02) continue;
       var rect = el.getBoundingClientRect();
-      if (rect.width <= 1 && rect.height <= 1) continue;
-      maxW = Math.max(maxW, Math.ceil(rect.width) + 48);
-      maxH = Math.max(maxH, Math.ceil(rect.height) + 48);
+      if (rect.width <= 4 || rect.height <= 4) continue;
+      var x = Math.max(0, Math.floor(rect.left - SHADOW_PAD));
+      var y = Math.max(0, Math.floor(rect.top - SHADOW_PAD));
+      var right = Math.min(vw > 0 ? vw : rect.right + SHADOW_PAD, Math.ceil(rect.right + SHADOW_PAD));
+      var bottom = Math.min(vh > 0 ? vh : rect.bottom + SHADOW_PAD, Math.ceil(rect.bottom + SHADOW_PAD));
+      var w = right - x;
+      var h = bottom - y;
+      if (w > 0 && h > 0) {
+        rects.push({ x: x, y: y, w: w, h: h });
+      }
     }
-    if (maxW === 0 || maxH === 0) return { width: 0, height: 0 };
-    return { width: Math.min(920, maxW), height: Math.min(760, maxH) };
+    return rects;
   }
 
-  var resizeRaf = null;
-  function scheduleResizeCheck() {
-    if (isUserResizing || resizeRaf) return;
-    resizeRaf = requestAnimationFrame(function () {
-      resizeRaf = null;
-      if (isUserResizing) return;
-      var next = computeDesiredSize();
-      sendSize(next.width, next.height, true);
+  function pushHitRects(force) {
+    var rects = isPointerDown ? [] : collectVisibleHitRects();
+    var sig = (isPointerDown ? "F:" : "R:") + JSON.stringify(rects);
+    if (!force && sig === lastHitSig) return;
+    lastHitSig = sig;
+    postToHost({ type: "tobi:hit_rects", rects: rects, full: isPointerDown });
+  }
+
+  function scheduleHitSync() {
+    if (hitRaf) return;
+    hitRaf = requestAnimationFrame(function () {
+      hitRaf = null;
+      pushHitRects(false);
     });
   }
 
   if (typeof MutationObserver !== "undefined" && document.body) {
-    new MutationObserver(scheduleResizeCheck).observe(document.body, {
+    new MutationObserver(scheduleHitSync).observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      // Observe hidden/class only (never style) to prevent resize->clampPanelSize->observer flash loops
-      attributeFilter: ["hidden", "class"],
+      attributeFilter: ["hidden", "class", "style"],
     });
   }
-  document.addEventListener("click", function () {
-    setTimeout(scheduleResizeCheck, 20);
-  });
 
-  // 5. Sandboxed drag & resize bridge:
-  //    - Dragging #dsh-ego-head / #dsh-ego-fab forwards screenX/screenY deltas via tobi:move.
-  //    - Dragging .dsh-ego-panel-resize-* resizes both the panel and the overlay iframe via tobi:resize
-  //      without hitting the iframe's innerWidth/innerHeight clamp wall.
-  var dragState = null;
-  var resizeState = null;
   document.addEventListener(
     "pointerdown",
-    function (ev) {
-      if (ev.button !== 0) return;
-      var target = ev.target;
-      if (!target || typeof target.closest !== "function") return;
-
-      // 5a. Panel resize grips (corner / right / bottom)
-      var grip = target.closest(".dsh-ego-panel-resize");
-      if (grip) {
-        var panel = document.getElementById("dsh-ego-panel");
-        if (!panel) return;
-        var horiz =
-          grip.classList.contains("dsh-ego-panel-resize-right") ||
-          grip.classList.contains("dsh-ego-panel-resize-corner");
-        var vert =
-          grip.classList.contains("dsh-ego-panel-resize-bottom") ||
-          grip.classList.contains("dsh-ego-panel-resize-corner");
-        isUserResizing = true;
-        resizeState = {
-          pointerId: ev.pointerId,
-          startX: ev.screenX,
-          startY: ev.screenY,
-          baseW: panel.offsetWidth || userPanelW,
-          baseH: panel.offsetHeight || userPanelH || 320,
-          horiz: horiz,
-          vert: vert,
-          grip: grip,
-          panel: panel,
-        };
-        try {
-          grip.setPointerCapture(ev.pointerId);
-        } catch (_) {}
-        grip.classList.add("dsh-ego-dragging");
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        return;
-      }
-
-      // 5b. Panel title-bar / FAB drag handles
-      if (target.closest("button, a, input, textarea, select")) return;
-      var handle = target.closest("#dsh-ego-head, #dsh-ego-fab, [data-dsh-drag-handle]");
-      if (!handle) return;
-      dragState = {
-        pointerId: ev.pointerId,
-        lastX: ev.screenX,
-        lastY: ev.screenY,
-        moved: 0,
-        handle: handle,
-      };
-      try {
-        handle.setPointerCapture(ev.pointerId);
-      } catch (_) {}
+    function () {
+      isPointerDown = true;
+      pushHitRects(true);
     },
     true,
   );
 
-  window.addEventListener(
-    "pointermove",
-    function (ev) {
-      if (resizeState && ev.pointerId === resizeState.pointerId) {
-        var rdx = ev.screenX - resizeState.startX;
-        var rdy = ev.screenY - resizeState.startY;
-        var minW = resizeState.panel.classList.contains("open-drawer") ? 520 : 340;
-        var nextW = resizeState.horiz
-          ? Math.max(minW, Math.min(880, Math.round(resizeState.baseW + rdx)))
-          : resizeState.baseW;
-        var nextH = resizeState.vert
-          ? Math.max(240, Math.min(680, Math.round(resizeState.baseH + rdy)))
-          : resizeState.baseH;
-        userPanelW = nextW;
-        userPanelH = nextH;
-        resizeState.panel.style.width = nextW + "px";
-        resizeState.panel.style.height = nextH + "px";
-        resizeState.panel.style.maxHeight = "none";
-        sendSize(nextW + 64, Math.max(460, nextH + 128), false);
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        return;
-      }
-      if (!dragState || ev.pointerId !== dragState.pointerId) return;
-      var dx = ev.screenX - dragState.lastX;
-      var dy = ev.screenY - dragState.lastY;
-      if (dx === 0 && dy === 0) return;
-      dragState.lastX = ev.screenX;
-      dragState.lastY = ev.screenY;
-      dragState.moved += Math.abs(dx) + Math.abs(dy);
-      postToHost({ type: "tobi:move", dx: dx, dy: dy });
-    },
-    true,
-  );
-
-  function finishDrag(ev) {
-    if (resizeState && (!ev || ev.pointerId === undefined || ev.pointerId === resizeState.pointerId)) {
-      resizeState.grip.classList.remove("dsh-ego-dragging");
-      try {
-        resizeState.grip.releasePointerCapture(resizeState.pointerId);
-      } catch (_) {}
-      resizeState = null;
-      isUserResizing = false;
-      return;
-    }
-    if (!dragState || (ev && ev.pointerId !== undefined && ev.pointerId !== dragState.pointerId)) {
-      return;
-    }
-    var wasDragged = dragState.moved >= 5;
-    try {
-      dragState.handle.releasePointerCapture(dragState.pointerId);
-    } catch (_) {}
-    dragState = null;
-    if (wasDragged) {
-      var swallowClick = function (clickEv) {
-        clickEv.stopPropagation();
-        clickEv.preventDefault();
-      };
-      window.addEventListener("click", swallowClick, true);
-      setTimeout(function () {
-        window.removeEventListener("click", swallowClick, true);
-      }, 60);
-    }
+  function releasePointer() {
+    if (!isPointerDown) return;
+    isPointerDown = false;
+    pushHitRects(true);
+    setTimeout(function () {
+      pushHitRects(false);
+    }, 60);
   }
-  window.addEventListener("pointerup", finishDrag, true);
-  window.addEventListener("pointercancel", finishDrag, true);
+  window.addEventListener("pointerup", releasePointer, true);
+  window.addEventListener("pointercancel", releasePointer, true);
+  window.addEventListener("blur", releasePointer);
+  window.addEventListener("resize", scheduleHitSync);
+  document.addEventListener("transitionend", scheduleHitSync, true);
 
   postToHost({ type: "tobi:ready" });
-  sendSize(0, 0, false);
-  syncOverlays();
+  // Promote overlay iframe to full-viewport stage immediately before mounting client.js
+  // so plugins initialize against real window.innerWidth / window.innerHeight.
+  pushHitRects(true);
+  setTimeout(function () {
+    syncOverlays();
+  }, 80);
   setInterval(syncOverlays, 6000);
 })();
