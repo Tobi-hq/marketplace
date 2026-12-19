@@ -33,7 +33,9 @@ _JS_PROP_COLOR_RE = re.compile(rf"""\b([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*["']({_COLO
 _JS_VAR_PROP_REF_RE = re.compile(
     r"""["']?(--dsw-[A-Za-z0-9_-]+)["']?\s*:\s*[a-zA-Z_$][a-zA-Z0-9_$]*\.([a-zA-Z_][a-zA-Z0-9_]*)"""
 )
-_RGB_RE = re.compile(r"^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[0-9.]+)?\s*\)$")
+_RGB_RE = re.compile(
+    r"^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+))?\s*\)$"
+)
 _WALLPAPER_CANDIDATE_NAMES = (
     "assets/background.jpg",
     "assets/background.jpeg",
@@ -75,19 +77,62 @@ class ImportedTobiTheme(SdkModel):
     installed_file: str | None = None
 
 
-def _normalize_hex(value: str, *, opaque: bool = False) -> str | None:
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    h = hex_color.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _rgb_to_hex(r: float, g: float, b: float) -> str:
+    ri = max(0, min(255, round(r)))
+    gi = max(0, min(255, round(g)))
+    bi = max(0, min(255, round(b)))
+    return f"#{ri:02x}{gi:02x}{bi:02x}"
+
+
+def _blend_hex(fg_hex: str, bg_hex: str, alpha: float) -> str:
+    a = max(0.0, min(1.0, alpha))
+    fr, fg, fb = _hex_to_rgb(fg_hex)
+    br, bg, bb = _hex_to_rgb(bg_hex)
+    return _rgb_to_hex(fr * a + br * (1.0 - a), fg * a + bg * (1.0 - a), fb * a + bb * (1.0 - a))
+
+
+def _luma(hex_color: str) -> float:
+    r, g, b = _hex_to_rgb(hex_color)
+    return 0.299 * r + 0.587 * g + 0.114 * b
+
+
+def _normalize_hex(
+    value: str,
+    *,
+    opaque: bool = False,
+    composite_over: str | None = None,
+) -> str | None:
     val = value.strip()
     rgb_m = _RGB_RE.fullmatch(val)
     if rgb_m:
         r, g, b = (max(0, min(255, int(rgb_m.group(i)))) for i in (1, 2, 3))
-        return f"#{r:02x}{g:02x}{b:02x}"
+        fg = f"#{r:02x}{g:02x}{b:02x}"
+        if rgb_m.group(4) is not None and composite_over:
+            try:
+                alpha = float(rgb_m.group(4))
+            except ValueError:
+                alpha = 1.0
+            if 0.0 <= alpha < 1.0:
+                return _blend_hex(fg, composite_over, alpha)
+        return fg
     if not _HEX_COLOR_RE.fullmatch(val):
         return None
     if len(val) == 4:
         r, g, b = val[1], val[2], val[3]
         return f"#{r}{r}{g}{g}{b}{b}".lower()
-    if len(val) == 9 and opaque:
-        return val[:7].lower()
+    if len(val) == 9:
+        if composite_over:
+            alpha = int(val[7:9], 16) / 255.0
+            return _blend_hex(val[:7], composite_over, alpha)
+        if opaque:
+            return val[:7].lower()
     return val.lower()
 
 
@@ -97,12 +142,13 @@ def _pick_first(
     fallback: str,
     *,
     opaque: bool = False,
+    composite_over: str | None = None,
 ) -> str:
     lower_map = {k.lower(): v for k, v in raw.items()}
     for key in candidates:
         val = lower_map.get(key.lower())
         if val:
-            norm = _normalize_hex(val, opaque=opaque)
+            norm = _normalize_hex(val, opaque=opaque, composite_over=composite_over)
             if norm:
                 return norm
     # Substring fallback for non-dsw community themes
@@ -110,7 +156,7 @@ def _pick_first(
         needle = key.lstrip("-").lower()
         for k, v in lower_map.items():
             if needle in k:
-                norm = _normalize_hex(v, opaque=opaque)
+                norm = _normalize_hex(v, opaque=opaque, composite_over=composite_over)
                 if norm:
                     return norm
     return fallback
@@ -315,26 +361,8 @@ def _build_tobi_tokens(raw: dict[str, str], appearance: str) -> dict[str, str]:
     is_dark = appearance == "dark"
     bg = _pick_first(
         raw,
-        ("--dsw-alias-bg-module-platform", "--dsw-alias-bg-base", "--background", "--bg-base"),
+        ("--dsw-alias-bg-base", "--dsw-alias-bg-module-platform", "--background", "--bg-base"),
         "#0b0d12" if is_dark else "#f5f5f8",
-        opaque=True,
-    )
-    surface_low = _pick_first(
-        raw,
-        ("--dsw-alias-bg-layer-2", "--dsw-specific-sidebar-fill", "--surface-low"),
-        "#11141c" if is_dark else "#f1f1f7",
-        opaque=True,
-    )
-    surface_mid = _pick_first(
-        raw,
-        ("--dsw-alias-bg-layer-1", "--surface", "--panel"),
-        "#161b25" if is_dark else "#f6f6fa",
-        opaque=True,
-    )
-    surface_high = _pick_first(
-        raw,
-        ("--dsw-alias-bg-layer-3", "--dsw-specific-input-major", "--surface-high"),
-        "#1d2330" if is_dark else "#e6e5f0",
         opaque=True,
     )
     on_surface = _pick_first(
@@ -342,54 +370,143 @@ def _build_tobi_tokens(raw: dict[str, str], appearance: str) -> dict[str, str]:
         ("--dsw-alias-label-primary", "--on-surface", "--text-primary", "--foreground"),
         "#edeae4" if is_dark else "#1c1b29",
         opaque=True,
+        composite_over=bg,
     )
     on_surface_variant = _pick_first(
         raw,
         ("--dsw-alias-label-secondary", "--dsw-alias-label-tertiary", "--text-muted"),
-        "#9ca3b4" if is_dark else "#4b4960",
+        "#9ca3b4" if is_dark else "#5a5869",
         opaque=True,
+        composite_over=bg,
     )
+
+    # Material 3 / Tobi Desktop surface hierarchy:
+    # - Light mode: surface-container-lowest is brightest (#ffffff), while low/mid/high step
+    #   gently darker/warmer than bg so sidebars, cards, and inputs stay clearly separated
+    #   (never flat blinding #ffffff everywhere!).
+    # - Dark mode: low/mid/high step gently lighter than bg.
+    surface_lowest = "#ffffff" if not is_dark else _blend_hex("#000000", bg, 0.20)
+    surface_low = _pick_first(
+        raw,
+        ("--dsw-specific-sidebar-fill", "--dsw-alias-bg-module-platform", "--surface-low"),
+        _blend_hex(on_surface, bg, 0.04 if not is_dark else 0.05),
+        opaque=True,
+        composite_over=bg,
+    )
+    surface_mid = _pick_first(
+        raw,
+        ("--dsw-alias-bg-layer-1", "--surface", "--panel"),
+        _blend_hex(on_surface, bg, 0.06 if not is_dark else 0.08),
+        opaque=True,
+        composite_over=bg,
+    )
+    surface_high = _pick_first(
+        raw,
+        ("--dsw-alias-bg-layer-3", "--dsw-alias-bg-layer-2", "--dsw-specific-input-major", "--surface-high"),
+        _blend_hex(on_surface, bg, 0.10 if not is_dark else 0.12),
+        opaque=True,
+        composite_over=bg,
+    )
+
+    # Guard against DSH light themes that set bg-layer-1/2/3 all to #ffffff:
+    # step them gently from bg toward on_surface so cards/sidebars never wash out.
+    if not is_dark:
+        if surface_low == "#ffffff" or surface_low == bg:
+            surface_low = _blend_hex(on_surface, bg, 0.035)
+        if surface_mid == "#ffffff" or surface_mid == bg:
+            surface_mid = _blend_hex(on_surface, bg, 0.055)
+        if surface_high == "#ffffff" or surface_high == surface_mid:
+            surface_high = _blend_hex(on_surface, bg, 0.085)
+    else:
+        if surface_low == bg:
+            surface_low = _blend_hex(on_surface, bg, 0.04)
+        if surface_mid == bg or surface_mid == surface_low:
+            surface_mid = _blend_hex(on_surface, bg, 0.07)
+        if surface_high == bg or surface_high == surface_mid:
+            surface_high = _blend_hex(on_surface, bg, 0.11)
+
+    surface_highest = _blend_hex(on_surface, bg, 0.12 if not is_dark else 0.15)
+
     primary = _pick_first(
         raw,
         ("--dsw-alias-brand-primary", "--dsw-alias-accent", "--primary", "--accent"),
         "#f59e0b" if is_dark else "#4f46e5",
         opaque=True,
+        composite_over=bg,
     )
+    # Guard against primary collapsing into background (e.g. mixed light/dark CSS bundles)
+    if abs(_luma(primary) - _luma(bg)) < 25:
+        primary = _pick_first(
+            raw,
+            ("--dsw-alias-accent", "--dsw-alias-trajectory-accent", "--accent"),
+            "#f59e0b" if is_dark else "#4f46e5",
+            opaque=True,
+            composite_over=bg,
+        )
+    on_primary = "#0b0d12" if _luma(primary) >= 150 else "#ffffff"
+
     secondary = _pick_first(
         raw,
         ("--dsw-alias-brand-secondary", "--secondary"),
         "#a3b3cc" if is_dark else "#64748b",
         opaque=True,
+        composite_over=bg,
     )
     error = _pick_first(
         raw,
         ("--dsw-alias-state-error", "--dsw-alias-danger", "--error", "--danger"),
         "#f87171" if is_dark else "#dc2626",
         opaque=True,
+        composite_over=bg,
     )
+
+    # Composite rgba borders over bg so borders & hairlines stay crisp and subtle
     outline = _pick_first(
         raw,
         ("--dsw-alias-border-l4", "--dsw-alias-border-l3", "--outline", "--border"),
-        "#646d82" if is_dark else "#94a3b8",
+        _blend_hex(on_surface, bg, 0.32 if not is_dark else 0.28),
         opaque=True,
+        composite_over=bg,
     )
+    outline_variant = _pick_first(
+        raw,
+        ("--dsw-alias-border-l2", "--dsw-alias-border-l1", "--outline-variant"),
+        _blend_hex(on_surface, bg, 0.13 if not is_dark else 0.14),
+        opaque=True,
+        composite_over=bg,
+    )
+    hairline = _pick_first(
+        raw,
+        ("--dsw-alias-border-l1", "--dsw-alias-border-l2", "--hairline"),
+        _blend_hex(on_surface, bg, 0.09 if not is_dark else 0.10),
+        opaque=True,
+        composite_over=bg,
+    )
+    # Ensure hairline & outline-variant never vanish into bg or surface_mid
+    if abs(_luma(outline_variant) - _luma(bg)) < 12:
+        outline_variant = _blend_hex(on_surface, bg, 0.13)
+    if abs(_luma(hairline) - _luma(bg)) < 9:
+        hairline = _blend_hex(on_surface, bg, 0.09)
 
     return {
         "--primary": primary,
-        "--on-primary": "#0b0d12" if is_dark else "#ffffff",
+        "--on-primary": on_primary,
         "--secondary": secondary,
         "--error": error,
         "--background": bg,
         "--on-background": on_surface,
         "--surface": bg,
+        "--surface-bright": "#ffffff" if not is_dark else surface_highest,
+        "--surface-container-lowest": surface_lowest,
         "--surface-container-low": surface_low,
         "--surface-container": surface_mid,
         "--surface-container-high": surface_high,
+        "--surface-container-highest": surface_highest,
         "--on-surface": on_surface,
         "--on-surface-variant": on_surface_variant,
         "--outline": outline,
-        "--outline-variant": surface_high,
-        "--hairline": surface_high,
+        "--outline-variant": outline_variant,
+        "--hairline": hairline,
         "--radius-sm": "6px",
         "--radius-md": "10px",
         "--radius-lg": "14px",
