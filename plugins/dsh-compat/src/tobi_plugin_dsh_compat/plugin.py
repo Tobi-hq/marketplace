@@ -34,7 +34,7 @@ from .theme_import import import_dsh_theme
 app = PluginApp(
     plugin_id="tobi-official/dsh-compat",
     name="DeepSeek Harness (dsh) Sandboxed Bridge",
-    version="0.1.2",
+    version="0.2.0",
 )
 
 manager = DshBridgeManager()
@@ -489,6 +489,7 @@ async def rpc_install(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]
         str(params.get("package_spec") or ""),
         pinned_abi=cfg["pinned_abi"],
         node_executable=cfg["node_executable"],
+        registry=str(params.get("registry") or ""),
     )
 
 

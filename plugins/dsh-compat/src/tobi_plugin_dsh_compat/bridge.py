@@ -295,6 +295,7 @@ class DshBridgeManager:
         *,
         pinned_abi: str = "1",
         node_executable: str = "",
+        registry: str = "",
         bundles_dir: Path | None = None,
         timeout: float = 120.0,
     ) -> dict[str, Any]:
@@ -326,14 +327,21 @@ class DshBridgeManager:
         env = build_scrubbed_worker_env(extra_path_dir=extra_dir)
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
-        proc = await asyncio.create_subprocess_exec(
+        cmd_args = [
             npm_bin,
             "install",
             "--no-audit",
             "--no-fund",
             "--omit=dev",
             "--ignore-scripts",
-            spec,
+        ]
+        reg = registry.strip()
+        if reg and reg.startswith("https://"):
+            cmd_args.extend(["--registry", reg])
+        cmd_args.append(spec)
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd_args,
             cwd=str(install_dir),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
