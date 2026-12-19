@@ -31,7 +31,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "74df60b3c5db4b97aed1c32bfca1009fcf1e042d",
+            "commit": "7bc6ab4bb940ed8246cdb20dbf2b9913773332c6",
             "subdir": "plugins/chatgpt-subscription"
           },
           "sha256_manifest": "ef02e0a23068512ead09550ee6b2f6fb349b62f107d21fc801176446d6b5298c",
@@ -144,7 +144,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "74df60b3c5db4b97aed1c32bfca1009fcf1e042d",
+            "commit": "7bc6ab4bb940ed8246cdb20dbf2b9913773332c6",
             "subdir": "plugins/dsh-compat"
           },
           "sha256_manifest": "b81c8276d9f6af548e8f9ef93c01ad31152b1a16dd74601dbde250d1c24260e2",
@@ -237,7 +237,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "74df60b3c5db4b97aed1c32bfca1009fcf1e042d",
+            "commit": "7bc6ab4bb940ed8246cdb20dbf2b9913773332c6",
             "subdir": "plugins/instaade"
           },
           "sha256_manifest": "f66bbea2e842d77bebdb89af96e6a91bcd4d8d4a362e6f85713db106b9b0e803",
@@ -307,7 +307,7 @@
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "74df60b3c5db4b97aed1c32bfca1009fcf1e042d",
+            "commit": "7bc6ab4bb940ed8246cdb20dbf2b9913773332c6",
             "subdir": "plugins/web-search"
           },
           "sha256_manifest": "1e8a917f40c5ef60cbdd5a62c13e36e07898789535b2d0b1332e946c66d3fa71",
