@@ -60,12 +60,25 @@ def _extract_settings(ctx: Any) -> dict[str, Any]:
 
 @app.tool(
     name="dsh_list_plugins",
-    description="List loaded DeepSeek Harness (dsh) plugins, their bridged tools, commands, and SHA-256 pins.",
-    input_schema={"type": "object", "properties": {}},
+    description="List loaded DeepSeek Harness (dsh) plugins, their bridged tools, and parameter schemas. Pass plugin_id or tool_name to inspect full JSON input_schema before calling dsh_invoke_tool.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "plugin_id": {
+                "type": "string",
+                "description": "Optional plugin_id filter to inspect full tool descriptions and JSON input schemas.",
+            },
+            "tool_name": {
+                "type": "string",
+                "description": "Optional tool_name filter to inspect a specific tool's full JSON input_schema.",
+            },
+        },
+    },
 )
 async def dsh_list_plugins(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    del args
     cfg = _extract_settings(ctx)
+    filter_pid = str(args.get("plugin_id") or "").strip() if isinstance(args, dict) else ""
+    filter_tool = str(args.get("tool_name") or "").strip() if isinstance(args, dict) else ""
     plugins = await manager.list_plugins(timeout=cfg["timeout"])
     node_bin = resolve_node_binary(cfg["node_executable"])
     if not plugins:
@@ -84,13 +97,42 @@ async def dsh_list_plugins(ctx: ToolContext, args: dict[str, Any]) -> ToolResult
             },
         )
 
-    lines = [
-        f"- {p['plugin_id']} (tools: {', '.join(t['name'] for t in p.get('tools', [])) or 'none'})"
-        for p in plugins
-    ]
+    lines: list[str] = []
+    detailed = bool(filter_pid or filter_tool)
+    for p in plugins:
+        pid = str(p.get("plugin_id") or "")
+        if filter_pid and pid != filter_pid:
+            continue
+        tools = p.get("tools", [])
+        if filter_tool:
+            tools = [t for t in tools if str(t.get("name") or "") == filter_tool]
+            if not tools:
+                continue
+        if detailed:
+            lines.append(f"## {pid}")
+            for t in tools:
+                tname = str(t.get("name") or "")
+                tdesc = str(t.get("description") or "").strip()
+                tschema = json.dumps(t.get("input_schema") or {}, ensure_ascii=False)
+                lines.append(f"- `{tname}`: {tdesc}\n  schema: {tschema}")
+        else:
+            sigs: list[str] = []
+            for t in tools:
+                tname = str(t.get("name") or "")
+                sch = t.get("input_schema") if isinstance(t.get("input_schema"), dict) else {}
+                props = sch.get("properties") if isinstance(sch.get("properties"), dict) else {}
+                req = set(sch.get("required") or []) if isinstance(sch.get("required"), list) else set()
+                if props:
+                    pnames = ", ".join(f"{k}{'*' if k in req else ''}" for k in list(props.keys())[:8])
+                    sigs.append(f"{tname}({pnames})")
+                else:
+                    sigs.append(tname)
+            lines.append(f"- {pid} (tools: {', '.join(sigs) or 'none'})")
+    if not detailed and lines:
+        lines.append("\nTip: call dsh_list_plugins(plugin_id=...) or dsh_list_plugins(tool_name=...) to see full JSON input_schema.")
     return ToolResult(
         ok=True,
-        output="\n".join(lines),
+        output="\n".join(lines) or "No matching dsh plugins or tools found.",
         data={
             "plugins": plugins,
             "node_configured": bool(node_bin),
@@ -146,7 +188,19 @@ async def dsh_invoke_tool(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             timeout=cfg["timeout"],
         )
     except Exception as exc:
-        return ToolResult(ok=False, output=str(exc))
+        err_msg = str(exc)
+        try:
+            all_plugins = await manager.list_plugins(timeout=min(cfg["timeout"], 5.0))
+            for p in all_plugins:
+                if plugin_id and p.get("plugin_id") != plugin_id:
+                    continue
+                for t in p.get("tools", []):
+                    if t.get("name") == tool_name:
+                        err_msg += f"\n\nExpected schema for `{tool_name}`: {json.dumps(t.get('input_schema') or {}, ensure_ascii=False)}"
+                        break
+        except Exception:
+            pass
+        return ToolResult(ok=False, output=err_msg)
 
     return ToolResult(
         ok=True,

@@ -32,9 +32,72 @@ import { dispatchVirtualHttpRequest } from "./dsh_http_proxy.mjs";
 
 registerVirtualShims();
 
-// Convert dsh parameter descriptors into standard JSON Schema.
+// Convert dsh / schemastery parameter descriptors into standard JSON Schema.
+function schemasteryToJsonSchema(node) {
+  if (!node || (typeof node !== "function" && typeof node !== "object")) {
+    return { type: "string" };
+  }
+  const kind = String(node.type || "any");
+  const meta = node.meta && typeof node.meta === "object" ? node.meta : {};
+  const desc = meta.description ? String(meta.description) : "";
+
+  if (kind === "object" && node.dict && typeof node.dict === "object") {
+    const properties = {};
+    const required = [];
+    for (const [k, sub] of Object.entries(node.dict)) {
+      properties[k] = schemasteryToJsonSchema(sub);
+      if (sub && sub.meta && sub.meta.required === true) required.push(k);
+    }
+    const out = { type: "object", properties };
+    if (required.length) out.required = required;
+    if (desc) out.description = desc;
+    return out;
+  }
+  if (kind === "union" && Array.isArray(node.list)) {
+    const constVals = node.list
+      .filter((x) => x && x.type === "const" && x.value !== undefined)
+      .map((x) => x.value);
+    if (constVals.length && constVals.length === node.list.length) {
+      const out = { enum: constVals };
+      if (desc) out.description = desc;
+      return out;
+    }
+    const out = { anyOf: node.list.map(schemasteryToJsonSchema) };
+    if (desc) out.description = desc;
+    return out;
+  }
+  if (kind === "const") {
+    const out = { const: node.value };
+    if (desc) out.description = desc;
+    return out;
+  }
+  if (kind === "array") {
+    const out = { type: "array", items: node.inner ? schemasteryToJsonSchema(node.inner) : {} };
+    if (desc) out.description = desc;
+    return out;
+  }
+  const primType =
+    kind === "number" || kind === "natural" || kind === "percent"
+      ? "number"
+      : kind === "boolean"
+        ? "boolean"
+        : kind === "string"
+          ? "string"
+          : "string";
+  const out = { type: primType };
+  if (desc) out.description = desc;
+  if (node._hasDefault) out.default = node._default;
+  return out;
+}
+
 function normalizeParametersToJsonSchema(parameters) {
-  if (!parameters || typeof parameters !== "object") {
+  if (!parameters) {
+    return { type: "object", properties: {} };
+  }
+  if (typeof parameters === "function" && parameters.type) {
+    return schemasteryToJsonSchema(parameters);
+  }
+  if (typeof parameters !== "object") {
     return { type: "object", properties: {} };
   }
   if (parameters.type === "object" && typeof parameters.properties === "object") {
@@ -43,6 +106,11 @@ function normalizeParametersToJsonSchema(parameters) {
   const properties = {};
   const required = [];
   for (const [key, spec] of Object.entries(parameters)) {
+    if (typeof spec === "function" && spec.type) {
+      properties[key] = schemasteryToJsonSchema(spec);
+      if (spec.meta && spec.meta.required === true) required.push(key);
+      continue;
+    }
     if (!spec || typeof spec !== "object") {
       properties[key] = { type: "string" };
       continue;
