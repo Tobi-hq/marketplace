@@ -824,6 +824,121 @@ class DshBridgeManager:
         views = res.get("views")
         return views if isinstance(views, list) else []
 
+    async def http_proxy(
+        self,
+        *,
+        method: str = "GET",
+        path: str = "/",
+        headers: dict[str, str] | None = None,
+        body: str = "",
+        timeout: float = 15.0,
+    ) -> dict[str, Any]:
+        """Forward a virtual HTTP request to a plugin's in-memory ``ctx.webServer`` route."""
+        if not self.is_running:
+            return {
+                "status": 503,
+                "headers": {"content-type": "application/json"},
+                "body": json.dumps({"ok": False, "error": "dsh bridge worker not running"}),
+                "is_base64": False,
+            }
+        res = await self._rpc(
+            "http_proxy",
+            {
+                "method": method,
+                "path": path,
+                "headers": headers or {},
+                "body": body,
+            },
+            timeout=timeout,
+        )
+        # Keep single JSON-RPC response well below 64KB StreamReader ceiling.
+        raw_body = str(res.get("body") or "")
+        if len(raw_body) > 40_000:
+            res = dict(res)
+            res["body"] = raw_body[:40_000]
+            res["truncated"] = True
+        return res
+
+    async def list_web_routes(self, *, timeout: float = 10.0) -> list[dict[str, Any]]:
+        if not self.is_running:
+            return []
+        res = await self._rpc("list_routes", {}, timeout=timeout)
+        routes = res.get("routes")
+        return routes if isinstance(routes, list) else []
+
+    def list_client_entries(self) -> list[dict[str, Any]]:
+        """Discover ``./client`` WebView bundle entries for trusted, enabled dsh plugins."""
+        entries: list[dict[str, Any]] = []
+        for rec in self._registry.all_records():
+            if not rec.get("enabled") or not rec.get("trusted"):
+                continue
+            src = Path(str(rec.get("source_path") or ""))
+            pkg_dir = src if src.is_dir() else src.parent
+            pkg_json = pkg_dir / "package.json"
+            if not pkg_json.is_file():
+                continue
+            try:
+                data = json.loads(pkg_json.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                continue
+            exports = data.get("exports") if isinstance(data, dict) else None
+            client_rel: str | None = None
+            if isinstance(exports, dict) and "./client" in exports:
+                node = exports["./client"]
+                if isinstance(node, str):
+                    client_rel = node
+                elif isinstance(node, dict):
+                    for k in ("default", "import", "browser"):
+                        if isinstance(node.get(k), str):
+                            client_rel = node[k]
+                            break
+            if not client_rel:
+                continue
+            client_file = (pkg_dir / client_rel).resolve()
+            try:
+                client_file.relative_to(pkg_dir.resolve())
+            except ValueError:
+                continue
+            if not client_file.is_file():
+                continue
+            entries.append(
+                {
+                    "name": str(rec.get("name") or pkg_dir.name),
+                    "source_path": str(rec.get("source_path") or ""),
+                    "client_path": str(client_file),
+                    "size_bytes": client_file.stat().st_size,
+                    "sha256": str(rec.get("sha256") or ""),
+                }
+            )
+        return entries
+
+    def read_client_chunk(
+        self,
+        source_path: str,
+        *,
+        offset: int = 0,
+        length: int = 24_576,
+    ) -> dict[str, Any]:
+        """Read a bounded UTF-8 chunk of a trusted bundle's ``./client`` JS file."""
+        allowed = {e["source_path"]: Path(e["client_path"]) for e in self.list_client_entries()}
+        key = str(Path(source_path).expanduser().resolve())
+        target = allowed.get(key)
+        if target is None or not target.is_file():
+            raise FileNotFoundError(f"Trusted client bundle not found for: {source_path}")
+        raw = target.read_bytes()
+        safe_offset = max(0, min(int(offset), len(raw)))
+        safe_len = max(1, min(int(length), 24_576))
+        slice_bytes = raw[safe_offset : safe_offset + safe_len]
+        next_offset = safe_offset + len(slice_bytes)
+        return {
+            "ok": True,
+            "offset": safe_offset,
+            "next_offset": next_offset,
+            "total_bytes": len(raw),
+            "eof": next_offset >= len(raw),
+            "chunk_b64": __import__("base64").b64encode(slice_bytes).decode("ascii"),
+        }
+
     async def build_panel_tree(
         self,
         *,

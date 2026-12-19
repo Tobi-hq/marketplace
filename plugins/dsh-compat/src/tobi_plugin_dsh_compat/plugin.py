@@ -34,7 +34,7 @@ from .theme_import import import_dsh_theme
 app = PluginApp(
     plugin_id="tobi-official/dsh-compat",
     name="DeepSeek Harness (dsh) Sandboxed Bridge",
-    version="0.3.2",
+    version="0.4.0",
 )
 
 manager = DshBridgeManager()
@@ -593,6 +593,43 @@ async def rpc_remove(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     return await manager.remove_bundle(
         str(params.get("source_path") or ""),
         timeout=cfg["timeout"],
+    )
+
+
+@app.rpc("http_proxy")
+async def rpc_http_proxy(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    cfg = _extract_settings(ctx)
+    return await manager.http_proxy(
+        method=str(params.get("method") or "GET"),
+        path=str(params.get("path") or "/"),
+        headers=params.get("headers") if isinstance(params.get("headers"), dict) else {},
+        body=str(params.get("body") or ""),
+        timeout=min(cfg["timeout"], 15.0),
+    )
+
+
+@app.rpc("client_entries")
+async def rpc_client_entries(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    del params
+    cfg = _extract_settings(ctx)
+    await manager.restore_enabled_bundles(
+        pinned_abi=cfg["pinned_abi"],
+        require_trust_pin=cfg["require_trust_pin"],
+        node_executable=cfg["node_executable"],
+        allowlisted_env_keys=cfg["allowlisted_env_keys"],
+        explicit_secret=cfg["explicit_secret"],
+        timeout=cfg["timeout"],
+    )
+    return {"ok": True, "entries": manager.list_client_entries()}
+
+
+@app.rpc("client_chunk")
+async def rpc_client_chunk(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    del ctx
+    return manager.read_client_chunk(
+        str(params.get("source_path") or ""),
+        offset=int(params.get("offset") or 0),
+        length=int(params.get("length") or 24_576),
     )
 
 

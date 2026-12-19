@@ -217,6 +217,10 @@ function normalizeParametersToJsonSchema(parameters) {
 /** @type {Map<string, any>} */
 const loadedPlugins = new Map();
 
+// Virtual in-memory webServer route table (zero host TCP ports opened).
+/** @type {Array<{pluginId: string, kind: string, path: string, handler: Function}>} */
+const webServerRoutes = [];
+
 function createCordisContext(pluginState) {
   const disposers = pluginState.disposers;
   const listeners = pluginState.listeners;
@@ -230,6 +234,25 @@ function createCordisContext(pluginState) {
       if (idx >= 0) disposers.splice(idx, 1);
       if (typeof fn === "function") fn();
     };
+  };
+
+  const webServerService = {
+    register(routeDef) {
+      if (!routeDef || typeof routeDef.handler !== "function" || typeof routeDef.path !== "string") {
+        return () => {};
+      }
+      const entry = {
+        pluginId: pluginState.id,
+        kind: String(routeDef.kind || "prefix"),
+        path: String(routeDef.path),
+        handler: routeDef.handler,
+      };
+      webServerRoutes.push(entry);
+      return addDisposer(() => {
+        const idx = webServerRoutes.indexOf(entry);
+        if (idx >= 0) webServerRoutes.splice(idx, 1);
+      });
+    },
   };
 
   const toolsService = {
@@ -303,11 +326,20 @@ function createCordisContext(pluginState) {
     },
   };
 
+  const connectionService = {
+    // Requests enter only via Tobi's authenticated JSON-RPC bridge (no open TCP port).
+    requestRejection() {
+      return undefined;
+    },
+  };
+
   const ctx = {
     config: pluginState.config,
     tools: toolsService,
     commands: commandsService,
     ui: uiService,
+    webServer: webServerService,
+    connection: connectionService,
     logger: {
       info: (...a) => writeErr(`[${pluginState.id}]`, ...a),
       warn: (...a) => writeErr(`[${pluginState.id}:warn]`, ...a),
@@ -362,11 +394,17 @@ function createCordisContext(pluginState) {
       if (serviceName === "tools") return toolsService;
       if (serviceName === "commands") return commandsService;
       if (serviceName === "ui") return uiService;
+      if (serviceName === "webServer") return webServerService;
+      if (serviceName === "connection") return connectionService;
       return undefined;
     },
     inject(deps, callback) {
-      const reqList = Array.isArray(deps) ? deps : deps && typeof deps === "object" ? Object.keys(deps) : [];
-      const available = new Set(["tools", "commands", "ui"]);
+      const reqList = Array.isArray(deps)
+        ? deps
+        : deps && typeof deps === "object"
+          ? Object.keys(deps)
+          : [];
+      const available = new Set(["tools", "commands", "ui", "webServer", "connection"]);
       const satisfied = reqList.every((d) => available.has(d));
       if (satisfied && typeof callback === "function") {
         return callback(ctx);
@@ -605,6 +643,146 @@ async function handleInvokeCommand(params) {
   throw new Error(`Bridged dsh command not found: '${commandName}'`);
 }
 
+async function handleHttpProxy(params) {
+  const method = String(params.method || "GET").toUpperCase();
+  const rawPath = String(params.path || "/");
+  const reqHeaders = {};
+  if (params.headers && typeof params.headers === "object") {
+    for (const [k, v] of Object.entries(params.headers)) {
+      reqHeaders[String(k).toLowerCase()] = String(v);
+    }
+  }
+  reqHeaders.host = reqHeaders.host || "127.0.0.1";
+  const bodyStr = params.body == null ? "" : String(params.body);
+  const bodyBuf = Buffer.from(bodyStr, "utf-8");
+
+  const pathname = rawPath.split("?")[0];
+  let matched = null;
+  let bestLen = -1;
+  for (const r of webServerRoutes) {
+    if (r.kind === "exact" && pathname === r.path && r.path.length > bestLen) {
+      matched = r;
+      bestLen = r.path.length;
+    } else if (
+      r.kind !== "exact" &&
+      (pathname === r.path || pathname.startsWith(r.path.endsWith("/") ? r.path : `${r.path}/`)) &&
+      r.path.length > bestLen
+    ) {
+      matched = r;
+      bestLen = r.path.length;
+    }
+  }
+  if (!matched) {
+    return {
+      status: 404,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ok: false, error: `No virtual webServer route for ${pathname}` }),
+      is_base64: false,
+    };
+  }
+
+  const reqListeners = new Map();
+  const req = {
+    method,
+    url: rawPath,
+    headers: reqHeaders,
+    socket: { remoteAddress: "127.0.0.1" },
+    on(ev, fn) {
+      if (!reqListeners.has(ev)) reqListeners.set(ev, []);
+      reqListeners.get(ev).push(fn);
+      return req;
+    },
+    once(ev, fn) {
+      return req.on(ev, fn);
+    },
+    destroy() {},
+    async *[Symbol.asyncIterator]() {
+      if (bodyBuf.length > 0) yield bodyBuf;
+    },
+  };
+
+  let statusCode = 200;
+  const respHeaders = {};
+  const chunks = [];
+  let finished = false;
+  let resolveDone;
+  const donePromise = new Promise((resolve) => {
+    resolveDone = resolve;
+  });
+
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    resolveDone();
+  };
+
+  const res = {
+    get statusCode() {
+      return statusCode;
+    },
+    set statusCode(v) {
+      statusCode = Number(v) || 200;
+    },
+    headersSent: false,
+    writableEnded: false,
+    setHeader(k, v) {
+      respHeaders[String(k).toLowerCase()] = String(v);
+    },
+    getHeader(k) {
+      return respHeaders[String(k).toLowerCase()];
+    },
+    writeHead(code, hdrs) {
+      statusCode = Number(code) || 200;
+      if (hdrs && typeof hdrs === "object") {
+        for (const [k, v] of Object.entries(hdrs)) {
+          respHeaders[String(k).toLowerCase()] = String(v);
+        }
+      }
+      res.headersSent = true;
+      return res;
+    },
+    write(chunk) {
+      if (chunk != null) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf-8"));
+      }
+      return true;
+    },
+    end(chunk) {
+      if (chunk != null) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf-8"));
+      }
+      res.writableEnded = true;
+      finish();
+    },
+    on() {
+      return res;
+    },
+  };
+
+  setImmediate(() => {
+    if (bodyBuf.length > 0) {
+      for (const fn of reqListeners.get("data") || []) fn(bodyBuf);
+    }
+    for (const fn of reqListeners.get("end") || []) fn();
+  });
+
+  await Promise.race([
+    Promise.resolve(matched.handler(req, res)).then(() => donePromise),
+    new Promise((resolve) => setTimeout(resolve, 6000)),
+  ]);
+
+  const fullBuf = Buffer.concat(chunks);
+  const ct = String(respHeaders["content-type"] || "application/json").toLowerCase();
+  const isText =
+    ct.includes("json") || ct.includes("text") || ct.includes("javascript") || ct.includes("svg");
+  return {
+    status: statusCode,
+    headers: respHeaders,
+    body: isText ? fullBuf.toString("utf-8") : fullBuf.toString("base64"),
+    is_base64: !isText,
+  };
+}
+
 async function handleRenderViews() {
   const views = [];
   for (const p of loadedPlugins.values()) {
@@ -676,6 +854,18 @@ rl.on("line", async (line) => {
         break;
       case "render_views":
         result = await handleRenderViews();
+        break;
+      case "http_proxy":
+        result = await handleHttpProxy(params);
+        break;
+      case "list_routes":
+        result = {
+          routes: webServerRoutes.map((r) => ({
+            plugin_id: r.pluginId,
+            kind: r.kind,
+            path: r.path,
+          })),
+        };
         break;
       case "shutdown":
         for (const pid of Array.from(loadedPlugins.keys())) {
