@@ -78,6 +78,7 @@ def build_scrubbed_worker_env(
     allowlisted_keys: tuple[str, ...] = (),
     explicit_secret: str | None = None,
     source_env: dict[str, str] | None = None,
+    extra_path_dir: str | None = None,
 ) -> dict[str, str]:
     """Construct a minimal, scrubbed environment for the isolated Node.js worker."""
     base = source_env if source_env is not None else dict(os.environ)
@@ -88,6 +89,12 @@ def build_scrubbed_worker_env(
             if candidate in base and base[candidate]:
                 clean[key] = base[candidate]
                 break
+
+    if extra_path_dir:
+        existing_path = clean.get("PATH", "")
+        parts = [p for p in existing_path.split(os.pathsep) if p] if existing_path else []
+        if extra_path_dir not in parts:
+            clean["PATH"] = os.pathsep.join([extra_path_dir, *parts])
 
     for raw_key in allowlisted_keys:
         key = raw_key.strip()
@@ -105,16 +112,65 @@ def build_scrubbed_worker_env(
     return clean
 
 
+def _common_node_candidates() -> list[Path]:
+    """Fallback Node.js locations for GUI apps (macOS Finder/Dock strips ~/.zshrc PATH)."""
+    home = Path.home()
+    candidates: list[Path] = []
+    if sys.platform == "win32":
+        candidates.extend(
+            [
+                Path(r"C:\Program Files\nodejs\node.exe"),
+                Path(r"C:\Program Files (x86)\nodejs\node.exe"),
+                home / "AppData" / "Local" / "Programs" / "nodejs" / "node.exe",
+                home / ".volta" / "bin" / "node.exe",
+            ]
+        )
+        nvm_sym = os.environ.get("NVM_SYMLINK")
+        if nvm_sym:
+            candidates.append(Path(nvm_sym) / "node.exe")
+        return candidates
+
+    # macOS / Linux common locations (Homebrew Apple Silicon & Intel, Volta, asdf, mise, nvm, fnm)
+    candidates.extend(
+        [
+            Path("/opt/homebrew/bin/node"),
+            Path("/usr/local/bin/node"),
+            home / ".volta" / "bin" / "node",
+            home / ".asdf" / "shims" / "node",
+            home / ".local" / "share" / "mise" / "shims" / "node",
+            home / ".nodenv" / "shims" / "node",
+        ]
+    )
+    nvm_root = home / ".nvm" / "versions" / "node"
+    if nvm_root.is_dir():
+        candidates.extend(sorted(nvm_root.glob("*/bin/node"), reverse=True))
+    for fnm_root in (
+        home / "Library" / "Application Support" / "fnm" / "node-versions",
+        home / ".local" / "share" / "fnm" / "node-versions",
+        home / ".fnm" / "node-versions",
+    ):
+        if fnm_root.is_dir():
+            candidates.extend(sorted(fnm_root.glob("*/installation/bin/node"), reverse=True))
+    return candidates
+
+
 def resolve_node_binary(configured_path: str = "") -> str | None:
-    """Resolve Node.js binary from plugin settings or PATH (never bundles Node)."""
+    """Resolve Node.js binary from plugin settings, PATH, or common OS install locations."""
     candidate = configured_path.strip()
     if candidate:
         p = Path(candidate).expanduser()
         if p.is_file():
             return str(p.resolve())
-        found = shutil.which(candidate)
+        return shutil.which(candidate)
+
+    found = shutil.which("node")
+    if found:
         return found
-    return shutil.which("node")
+
+    for path in _common_node_candidates():
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path.resolve())
+    return None
 
 
 def resolve_npm_binary(configured_node: str = "") -> str | None:
@@ -265,7 +321,9 @@ class DshBridgeManager:
                 encoding="utf-8",
             )
 
-        env = build_scrubbed_worker_env()
+        node_bin = resolve_node_binary(node_executable)
+        extra_dir = str(Path(node_bin).parent) if node_bin else str(Path(npm_bin).parent)
+        env = build_scrubbed_worker_env(extra_path_dir=extra_dir)
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
         proc = await asyncio.create_subprocess_exec(
@@ -331,6 +389,7 @@ class DshBridgeManager:
         env = build_scrubbed_worker_env(
             allowlisted_keys=allowlisted_env_keys,
             explicit_secret=explicit_secret,
+            extra_path_dir=str(Path(node_bin).parent),
         )
 
         creationflags = 0
