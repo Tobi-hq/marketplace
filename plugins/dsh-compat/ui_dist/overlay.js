@@ -190,29 +190,30 @@
     for (var i = 0; i < imgs.length; i += 1) {
       var img = imgs[i];
       var rawSrc = img.getAttribute("src") || "";
-      if (!rawSrc || rawSrc.indexOf("data:") === 0 || img.getAttribute("data-tobi-proxied") === rawSrc) continue;
-      if (rawSrc.indexOf("/overlay.html/") === -1 && rawSrc.indexOf("/dsh-") === -1) continue;
+      if (!rawSrc || rawSrc.indexOf("data:") === 0 || rawSrc.indexOf("blob:") === 0 || img.getAttribute("data-tobi-proxied") === rawSrc) continue;
+      if (rawSrc.indexOf("/overlay.html/") === -1 && rawSrc.indexOf("dsh-") === -1) continue;
       img.setAttribute("data-tobi-proxied", rawSrc);
       if (proxiedImgCache[rawSrc]) {
         img.src = proxiedImgCache[rawSrc];
         continue;
       }
-      (function (el, url) {
+      var fetchPath = rawSrc;
+      if (!/^https?:\/\//i.test(fetchPath) && fetchPath.charAt(0) !== "/") {
+        fetchPath = "/" + fetchPath.replace(/^\.\//, "");
+      }
+      (function (el, cacheKey, url) {
         window.fetch(url)
           .then(function (resp) {
             if (!resp || !resp.ok) return null;
-            var ct = (resp.headers && resp.headers.get && resp.headers.get("content-type")) || "image/png";
-            return resp.arrayBuffer().then(function (buf) {
-              var bytes = new Uint8Array(buf);
-              var bin = "";
-              for (var j = 0; j < bytes.length; j += 1) bin += String.fromCharCode(bytes[j]);
-              var dataUrl = "data:" + ct + ";base64," + btoa(bin);
-              proxiedImgCache[url] = dataUrl;
-              el.src = dataUrl;
+            return resp.blob().then(function (blob) {
+              if (!blob || !blob.size) return;
+              var burl = URL.createObjectURL(blob);
+              proxiedImgCache[cacheKey] = burl;
+              el.src = burl;
             });
           })
           .catch(function () {});
-      })(img, rawSrc);
+      })(img, rawSrc, fetchPath);
     }
   }
 

@@ -473,6 +473,84 @@
     window.Audio.prototype = OrigAudio.prototype;
   }
 
+  // 2d. Virtual Image / HTMLImageElement.src proxy (e.g. dsh-pet sticker preloading & <img> stickers)
+  var imgBlobUrlCache = {};
+  var imgBlobInflight = {};
+  var VIRTUAL_IMG_EXT_RE = /\.(png|jpe?g|gif|webp|svg|avif)(?:[?#].*)?$/i;
+
+  function toVirtualImgPath(rawUrl) {
+    var u = String(rawUrl || "").trim();
+    if (!u || u.indexOf("data:") === 0 || u.indexOf("blob:") === 0) return null;
+    if (/^https?:\/\//i.test(u) && u.indexOf("http://127.0.0.1") !== 0 && u.indexOf("http://localhost") !== 0) {
+      return null;
+    }
+    if (!VIRTUAL_IMG_EXT_RE.test(u)) return null;
+    if (u.indexOf("dsh-") === -1 && u.indexOf("/overlay.html/") === -1) return null;
+    var path = u;
+    if (/^https?:\/\//i.test(u)) {
+      try {
+        var parsed = new URL(u);
+        path = parsed.pathname + parsed.search;
+      } catch (_) {
+        return null;
+      }
+    }
+    path = path.replace(/^\/plugin-ui\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/[^/?#]+/, "");
+    path = path.replace(/^\.\//, "");
+    if (!path) return null;
+    if (path.charAt(0) !== "/") path = "/" + path;
+    return path;
+  }
+
+  function fetchImgBlobUrl(vPath) {
+    if (imgBlobUrlCache[vPath]) return Promise.resolve(imgBlobUrlCache[vPath]);
+    if (imgBlobInflight[vPath]) return imgBlobInflight[vPath];
+    imgBlobInflight[vPath] = window.fetch(vPath)
+      .then(function (resp) {
+        if (!resp || !resp.ok) return null;
+        return resp.blob().then(function (blob) {
+          if (!blob || !blob.size) return null;
+          var burl = URL.createObjectURL(blob);
+          imgBlobUrlCache[vPath] = burl;
+          return burl;
+        });
+      })
+      .catch(function () { return null; })
+      .finally(function () { delete imgBlobInflight[vPath]; });
+    return imgBlobInflight[vPath];
+  }
+
+  if (typeof HTMLImageElement !== "undefined" && HTMLImageElement.prototype) {
+    var origImgSrcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    if (origImgSrcDesc && origImgSrcDesc.set && origImgSrcDesc.get) {
+      Object.defineProperty(HTMLImageElement.prototype, "src", {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          return origImgSrcDesc.get.call(this);
+        },
+        set: function (val) {
+          var vPath = toVirtualImgPath(val);
+          if (!vPath) {
+            origImgSrcDesc.set.call(this, val);
+            return;
+          }
+          var self = this;
+          self._tobiVirtualImgPath = vPath;
+          if (imgBlobUrlCache[vPath]) {
+            origImgSrcDesc.set.call(self, imgBlobUrlCache[vPath]);
+            return;
+          }
+          fetchImgBlobUrl(vPath).then(function (burl) {
+            if (burl && self._tobiVirtualImgPath === vPath) {
+              origImgSrcDesc.set.call(self, burl);
+            }
+          });
+        },
+      });
+    }
+  }
+
   // 3. Real Preact-backed virtual require() + window.__ModuleLoader__
   var reactImpl = window.preactCompat || {
     createElement: function () { return null; },
