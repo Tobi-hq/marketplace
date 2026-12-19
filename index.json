@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-19T11:03:51Z",
+  "updated_at": "2026-12-19T11:10:38Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
@@ -135,19 +135,19 @@
         "sandbox"
       ],
       "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/dsh-compat",
-      "latest": "0.5.3",
+      "latest": "0.5.4",
       "versions": {
-        "0.5.3": {
+        "0.5.4": {
           "plugin_api": "1",
           "tier": "stable",
           "python_requires": ">=3.11",
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "d14b3caa9bef4af8a9143573390127bc182c94b8",
+            "commit": "e29404703e657fb67a855a68ee6d6c5cf3463963",
             "subdir": "plugins/dsh-compat"
           },
-          "sha256_manifest": "8e62328760c3a118e66c671ac16a4aea812c69754dcf6b03c841610a6ca42ffa",
+          "sha256_manifest": "19b162c8d7d5a74eac1b31fd6fe38ca0630209c1853ee9e71400a5bc439d3b1b",
           "permissions": {
             "fs_read": true,
             "fs_write": true,
@@ -201,6 +201,12 @@
               "description": "Optional allowlisted secret explicitly forwarded to bridged dsh plugins as DSH_PLUGIN_SECRET.",
               "required": false,
               "env_hint": "DSH_PLUGIN_SECRET"
+            },
+            "DSH_BRIDGE_DEEPSEEK_API_KEY": {
+              "title": "Bridged dsh DeepSeek API Key (Optional)",
+              "description": "Optional dedicated DeepSeek API key explicitly granted ONLY to bridged dsh plugins (e.g. dsh-pet balance check). Never reads Tobi's host DEEPSEEK_API_KEY and is invisible to other Tobi plugins.",
+              "required": false,
+              "env_hint": "DSH_BRIDGE_DEEPSEEK_API_KEY"
             }
           }
         }
