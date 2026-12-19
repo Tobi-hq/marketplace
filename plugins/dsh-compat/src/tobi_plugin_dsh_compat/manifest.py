@@ -65,8 +65,30 @@ class DshAuditReport(SdkModel):
     findings: list[str] = []
 
 
+def _strip_yaml_comment(raw: str) -> str:
+    """Strip trailing YAML ``# ...`` comments outside single/double quotes."""
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "\\" and in_double and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if i == 0 or raw[i - 1].isspace():
+                return raw[:i].rstrip()
+        i += 1
+    return raw.strip()
+
+
 def _parse_scalar(raw: str) -> Any:
-    val = raw.strip()
+    val = _strip_yaml_comment(raw).strip()
     if not val:
         return ""
     if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
@@ -183,7 +205,7 @@ def parse_cordis_patch_yml(
             continue
 
         indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if re.match(r"^-\s+insert\s*:\s*$", stripped):
+        if re.match(r"^-\s+insert\s*:\s*(#.*)?$", stripped):
             _flush()
             in_insert = True
             in_config = False
