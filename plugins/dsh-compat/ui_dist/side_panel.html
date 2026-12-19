@@ -7,6 +7,15 @@
     <style>
       :root {
         color-scheme: light dark;
+        --bg: var(--surface, #ffffff);
+        --fg: var(--on-surface, #1f2328);
+        --muted: rgba(127, 127, 127, 0.72);
+        --border: var(--hairline, rgba(127, 127, 127, 0.22));
+        --card: rgba(127, 127, 127, 0.06);
+        --accent: #2563eb;
+      }
+      *, *::before, *::after {
+        box-sizing: border-box;
       }
       html,
       body {
@@ -20,6 +29,16 @@
         color: var(--on-surface, #1f2328);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
         font-size: 13px;
+      }
+      .sp-body button {
+        font: inherit;
+        color: inherit;
+        white-space: nowrap;
+      }
+      .sp-body textarea,
+      .sp-body input {
+        font: inherit;
+        color: inherit;
       }
       .sp-tabs {
         display: flex;

@@ -89,7 +89,11 @@
         var ctx = rt.createVirtualClientContext(disposers, {
           onRegisterSideTab: function (meta, Comp, disp) {
             var tabId = String((meta && (meta.id || meta.key || meta.name)) || entry.name + "_" + registeredTabs.length);
-            var title = String((meta && (meta.title || meta.label || meta.name)) || entry.name);
+            var rawTitle = meta && (meta.title || meta.label || meta.name);
+            if (typeof rawTitle === "function") {
+              try { rawTitle = rawTitle(); } catch (_) { rawTitle = ""; }
+            }
+            var title = String(rawTitle || entry.name);
             var CompFn = typeof Comp === "function" ? Comp : (meta && (meta.component || meta.render || meta.Component));
             var existing = registeredTabs.find(function (t) { return t.id === tabId; });
             var item = existing || { id: tabId, title: title, Comp: CompFn || slotBodyById[tabId] || null };
