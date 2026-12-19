@@ -304,15 +304,20 @@
   var lastSentW = -1;
   var lastSentH = -1;
   var shrinkTimer = null;
+  var userPanelW = 408;
+  var userPanelH = null; // null = auto height (~320px default)
+  var isUserResizing = false;
 
   function sendSize(w, h, delayShrink) {
-    if (w === lastSentW && h === lastSentH) return;
+    w = Math.round(w);
+    h = Math.round(h);
+    if (Math.abs(w - lastSentW) <= 1 && Math.abs(h - lastSentH) <= 1) return;
     if (shrinkTimer) {
       clearTimeout(shrinkTimer);
       shrinkTimer = null;
     }
     var isShrinking = lastSentW > 0 && (w < lastSentW || h < lastSentH);
-    if (delayShrink && isShrinking) {
+    if (delayShrink && isShrinking && !isUserResizing) {
       shrinkTimer = setTimeout(function () {
         shrinkTimer = null;
         lastSentW = w;
@@ -343,9 +348,18 @@
         (panel.classList.contains("dsh-ego-panel-open") || !panel.hidden);
       if (panelOpen) {
         var hasDrawer = panel.classList.contains("open-drawer");
-        var pw = Math.max(hasDrawer ? 640 : 408, panel.offsetWidth || 0);
-        var ph = Math.max(hasDrawer ? 420 : 320, panel.offsetHeight || 0);
-        return { width: pw + 64, height: Math.max(460, ph + 128) };
+        var targetPanelW = hasDrawer ? Math.max(640, userPanelW) : userPanelW;
+        if (panel.style.width !== targetPanelW + "px") {
+          panel.style.width = targetPanelW + "px";
+        }
+        if (userPanelH !== null) {
+          if (panel.style.height !== userPanelH + "px") {
+            panel.style.height = userPanelH + "px";
+            panel.style.maxHeight = "none";
+          }
+        }
+        var targetPanelH = userPanelH !== null ? userPanelH : Math.max(hasDrawer ? 360 : 320, panel.offsetHeight || 320);
+        return { width: targetPanelW + 64, height: Math.max(460, targetPanelH + 128) };
       }
       if (fab && isElVisible(fab)) {
         return { width: 96, height: 96 };
@@ -370,9 +384,10 @@
 
   var resizeRaf = null;
   function scheduleResizeCheck() {
-    if (resizeRaf) return;
+    if (isUserResizing || resizeRaf) return;
     resizeRaf = requestAnimationFrame(function () {
       resizeRaf = null;
+      if (isUserResizing) return;
       var next = computeDesiredSize();
       sendSize(next.width, next.height, true);
     });
@@ -383,23 +398,60 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["hidden", "class", "style"],
+      // Observe hidden/class only (never style) to prevent resize->clampPanelSize->observer flash loops
+      attributeFilter: ["hidden", "class"],
     });
   }
   document.addEventListener("click", function () {
     setTimeout(scheduleResizeCheck, 20);
   });
 
-  // 5. Sandboxed drag bridge: forward pointer drag on floating title bars / FABs
-  //    via screenX/screenY deltas so the host moves the overlay iframe smoothly
-  //    anywhere across Tobi Desktop without host-DOM injection.
+  // 5. Sandboxed drag & resize bridge:
+  //    - Dragging #dsh-ego-head / #dsh-ego-fab forwards screenX/screenY deltas via tobi:move.
+  //    - Dragging .dsh-ego-panel-resize-* resizes both the panel and the overlay iframe via tobi:resize
+  //      without hitting the iframe's innerWidth/innerHeight clamp wall.
   var dragState = null;
+  var resizeState = null;
   document.addEventListener(
     "pointerdown",
     function (ev) {
       if (ev.button !== 0) return;
       var target = ev.target;
       if (!target || typeof target.closest !== "function") return;
+
+      // 5a. Panel resize grips (corner / right / bottom)
+      var grip = target.closest(".dsh-ego-panel-resize");
+      if (grip) {
+        var panel = document.getElementById("dsh-ego-panel");
+        if (!panel) return;
+        var horiz =
+          grip.classList.contains("dsh-ego-panel-resize-right") ||
+          grip.classList.contains("dsh-ego-panel-resize-corner");
+        var vert =
+          grip.classList.contains("dsh-ego-panel-resize-bottom") ||
+          grip.classList.contains("dsh-ego-panel-resize-corner");
+        isUserResizing = true;
+        resizeState = {
+          pointerId: ev.pointerId,
+          startX: ev.screenX,
+          startY: ev.screenY,
+          baseW: panel.offsetWidth || userPanelW,
+          baseH: panel.offsetHeight || userPanelH || 320,
+          horiz: horiz,
+          vert: vert,
+          grip: grip,
+          panel: panel,
+        };
+        try {
+          grip.setPointerCapture(ev.pointerId);
+        } catch (_) {}
+        grip.classList.add("dsh-ego-dragging");
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
+
+      // 5b. Panel title-bar / FAB drag handles
       if (target.closest("button, a, input, textarea, select")) return;
       var handle = target.closest("#dsh-ego-head, #dsh-ego-fab, [data-dsh-drag-handle]");
       if (!handle) return;
@@ -420,6 +472,26 @@
   window.addEventListener(
     "pointermove",
     function (ev) {
+      if (resizeState && ev.pointerId === resizeState.pointerId) {
+        var rdx = ev.screenX - resizeState.startX;
+        var rdy = ev.screenY - resizeState.startY;
+        var minW = resizeState.panel.classList.contains("open-drawer") ? 520 : 340;
+        var nextW = resizeState.horiz
+          ? Math.max(minW, Math.min(880, Math.round(resizeState.baseW + rdx)))
+          : resizeState.baseW;
+        var nextH = resizeState.vert
+          ? Math.max(240, Math.min(680, Math.round(resizeState.baseH + rdy)))
+          : resizeState.baseH;
+        userPanelW = nextW;
+        userPanelH = nextH;
+        resizeState.panel.style.width = nextW + "px";
+        resizeState.panel.style.height = nextH + "px";
+        resizeState.panel.style.maxHeight = "none";
+        sendSize(nextW + 64, Math.max(460, nextH + 128), false);
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
       if (!dragState || ev.pointerId !== dragState.pointerId) return;
       var dx = ev.screenX - dragState.lastX;
       var dy = ev.screenY - dragState.lastY;
@@ -433,6 +505,15 @@
   );
 
   function finishDrag(ev) {
+    if (resizeState && (!ev || ev.pointerId === undefined || ev.pointerId === resizeState.pointerId)) {
+      resizeState.grip.classList.remove("dsh-ego-dragging");
+      try {
+        resizeState.grip.releasePointerCapture(resizeState.pointerId);
+      } catch (_) {}
+      resizeState = null;
+      isUserResizing = false;
+      return;
+    }
     if (!dragState || (ev && ev.pointerId !== undefined && ev.pointerId !== dragState.pointerId)) {
       return;
     }

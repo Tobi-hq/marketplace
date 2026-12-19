@@ -1,6 +1,6 @@
 [project]
 name = "tobi-plugin-dsh-compat"
-version = "0.4.6"
+version = "0.4.7"
 description = "Tobi Stable Tier bridge plugin for running pinned-ABI DeepSeek Harness (dsh) plugins inside an isolated sandboxed worker."
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
