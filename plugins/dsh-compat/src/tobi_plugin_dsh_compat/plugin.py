@@ -202,10 +202,22 @@ async def dsh_invoke_tool(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             pass
         return ToolResult(ok=False, output=err_msg)
 
+    raw_output = str(res.get("output") or "")
+    max_chars = 24_000
+    truncated = len(raw_output) > max_chars
+    if truncated:
+        raw_output = (
+            raw_output[:max_chars]
+            + f"\n\n... [truncated {len(raw_output) - max_chars} chars to stay within Tobi plugin RPC frame limit]"
+        )
     return ToolResult(
         ok=True,
-        output=str(res.get("output") or ""),
-        data=res,
+        output=raw_output,
+        data={
+            "plugin_id": res.get("plugin_id") or plugin_id or "",
+            "tool_name": tool_name,
+            "truncated": truncated,
+        },
     )
 
 
