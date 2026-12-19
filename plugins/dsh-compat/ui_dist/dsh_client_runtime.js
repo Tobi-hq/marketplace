@@ -512,6 +512,12 @@
     services.uiWorkspace = uiWorkspaceService;
     services.composer = composerService;
     services.attachments = composerService;
+    // Tobi's dsh Bridge console natively renders declarative config forms; advertise configForms
+    // so plugins don't mount deprecated Gen-1 floating settings gears that crash/lock the overlay.
+    services.configForms = {
+      register: function () { return function () {}; },
+      has: function () { return true; },
+    };
     if (sidebarRightTabsService) services.sidebarRightTabs = sidebarRightTabsService;
 
     var ctx = {
@@ -519,6 +525,7 @@
       sessions: sessionsService,
       uiWorkspace: uiWorkspaceService,
       composer: composerService,
+      configForms: services.configForms,
       sidebarRightTabs: sidebarRightTabsService,
       get: function (name) {
         if (name && Object.prototype.hasOwnProperty.call(services, name)) return services[name];
