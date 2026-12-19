@@ -294,12 +294,104 @@
       Object.keys(mountedClients).forEach(function (k) {
         if (!activeKeys[k]) unmountClient(k);
       });
+      scheduleResizeCheck();
     } catch (_) {
       // keep polling quietly
     }
   }
 
+  // 4. Dynamic sandboxed overlay auto-sizing (posts clamped tobi:resize to Tobi Desktop)
+  var lastSentW = -1;
+  var lastSentH = -1;
+  var shrinkTimer = null;
+
+  function sendSize(w, h, delayShrink) {
+    if (w === lastSentW && h === lastSentH) return;
+    if (shrinkTimer) {
+      clearTimeout(shrinkTimer);
+      shrinkTimer = null;
+    }
+    var isShrinking = lastSentW > 0 && (w < lastSentW || h < lastSentH);
+    if (delayShrink && isShrinking) {
+      shrinkTimer = setTimeout(function () {
+        shrinkTimer = null;
+        lastSentW = w;
+        lastSentH = h;
+        postToHost({ type: "tobi:resize", width: w, height: h });
+      }, 280);
+      return;
+    }
+    lastSentW = w;
+    lastSentH = h;
+    postToHost({ type: "tobi:resize", width: w, height: h });
+  }
+
+  function isElVisible(el) {
+    if (!el || el.hidden) return false;
+    var st = window.getComputedStyle(el);
+    if (!st || st.display === "none" || st.visibility === "hidden") return false;
+    return true;
+  }
+
+  function computeDesiredSize() {
+    var fab = document.getElementById("dsh-ego-fab");
+    var panel = document.getElementById("dsh-ego-panel");
+    if (fab || panel) {
+      var panelOpen =
+        panel &&
+        isElVisible(panel) &&
+        (panel.classList.contains("dsh-ego-panel-open") || !panel.hidden);
+      if (panelOpen) {
+        var hasDrawer = panel.classList.contains("open-drawer");
+        var pw = Math.max(hasDrawer ? 640 : 408, panel.offsetWidth || 0);
+        var ph = Math.max(hasDrawer ? 420 : 320, panel.offsetHeight || 0);
+        return { width: pw + 64, height: Math.max(460, ph + 128) };
+      }
+      if (fab && isElVisible(fab)) {
+        return { width: 96, height: 96 };
+      }
+    }
+
+    // Generic fallback for any other mounted dsh client.js floating widgets
+    var maxW = 0;
+    var maxH = 0;
+    var children = document.body ? document.body.children : [];
+    for (var i = 0; i < children.length; i += 1) {
+      var el = children[i];
+      if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || !isElVisible(el)) continue;
+      var rect = el.getBoundingClientRect();
+      if (rect.width <= 1 && rect.height <= 1) continue;
+      maxW = Math.max(maxW, Math.ceil(rect.width) + 48);
+      maxH = Math.max(maxH, Math.ceil(rect.height) + 48);
+    }
+    if (maxW === 0 || maxH === 0) return { width: 0, height: 0 };
+    return { width: Math.min(920, maxW), height: Math.min(760, maxH) };
+  }
+
+  var resizeRaf = null;
+  function scheduleResizeCheck() {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(function () {
+      resizeRaf = null;
+      var next = computeDesiredSize();
+      sendSize(next.width, next.height, true);
+    });
+  }
+
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    new MutationObserver(scheduleResizeCheck).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "class", "style"],
+    });
+  }
+  document.addEventListener("click", function () {
+    setTimeout(scheduleResizeCheck, 20);
+  });
+
   postToHost({ type: "tobi:ready" });
+  sendSize(0, 0, false);
   syncOverlays();
   setInterval(syncOverlays, 6000);
 })();
