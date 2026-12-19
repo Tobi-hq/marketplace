@@ -408,7 +408,8 @@ def test_persistent_registry_metadata_and_toggle() -> None:
             assert rec["name"] == "dsh-sample-stats"
             assert rec["trusted"] is True
             assert rec["icon_data_url"].startswith("data:image/svg+xml;base64,")
-            assert "Counts words safely" in rec["readme_markdown"]
+            assert "readme_markdown" not in rec
+            assert "Counts words safely" in mgr.get_bundle_readme(str(bundle))
 
             # Simulate restart by creating a fresh manager pointing at the same store.
             mgr2 = DshBridgeManager(bundles_dir=bundles_dir)

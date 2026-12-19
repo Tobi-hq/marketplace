@@ -10,8 +10,8 @@ from typing import Any
 
 from .manifest import DshBundleSpec
 
-_MAX_ICON_BYTES = 65_536
-_MAX_README_BYTES = 32_768
+_MAX_ICON_BYTES = 16_384
+_MAX_README_BYTES = 12_288
 
 
 def default_registry_path(bundles_dir: Path) -> Path:

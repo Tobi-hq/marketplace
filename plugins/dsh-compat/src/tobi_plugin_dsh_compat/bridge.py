@@ -437,6 +437,7 @@ class DshBridgeManager:
             stderr=asyncio.subprocess.PIPE,
             env=env,
             creationflags=creationflags,
+            limit=4 * 1024 * 1024,
         )
         self._node_path = node_bin
         pong = await self._rpc("ping", {}, timeout=timeout)
@@ -594,7 +595,12 @@ class DshBridgeManager:
                 # Never fail status/list on a stale or tampered persisted bundle.
                 continue
 
-    async def get_registry_state(self, *, timeout: float = 15.0) -> list[dict[str, Any]]:
+    async def get_registry_state(
+        self,
+        *,
+        include_readme: bool = False,
+        timeout: float = 15.0,
+    ) -> list[dict[str, Any]]:
         """Return persisted bundles merged with live worker runtime status per component."""
         live_list = await self.list_plugins(timeout=timeout)
         live_by_id = {str(p.get("plugin_id")): p for p in live_list}
@@ -608,13 +614,20 @@ class DshBridgeManager:
                 is_running = live is not None
                 if is_running:
                     running_count += 1
+                compact_tools = [
+                    {
+                        "name": str(t.get("name") or ""),
+                        "description": str(t.get("description") or "")[:140],
+                    }
+                    for t in (live.get("tools", []) if live else [])
+                ]
                 components_out.append(
                     {
                         "plugin_id": pid,
                         "entry_path": str(cdata.get("entry_path") or ""),
                         "enabled": bool(cdata.get("enabled", True)),
                         "running": is_running,
-                        "tools": live.get("tools", []) if live else [],
+                        "tools": compact_tools,
                         "commands": live.get("commands", []) if live else [],
                         "config": live.get("config", cdata.get("config", {}))
                         if live
@@ -623,11 +636,21 @@ class DshBridgeManager:
                     }
                 )
             merged = dict(rec)
+            if not include_readme:
+                merged.pop("readme_markdown", None)
+                merged.pop("audit", None)
+            merged["description"] = str(merged.get("description") or "")[:240]
             merged["components"] = components_out
             merged["running_count"] = running_count
             merged["total_tools"] = sum(len(c["tools"]) for c in components_out)
             out.append(merged)
         return out
+
+    def get_bundle_readme(self, source_path: str) -> str:
+        rec = self._registry.get(source_path)
+        if not rec:
+            return ""
+        return str(rec.get("readme_markdown") or "")
 
     async def set_bundle_enabled(
         self,

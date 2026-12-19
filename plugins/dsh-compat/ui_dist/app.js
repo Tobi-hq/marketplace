@@ -511,6 +511,15 @@
     $listView.classList.add("hidden");
     $detailView.classList.remove("hidden");
     renderDetail();
+    callRpc("readme", { source_path: sourcePath })
+      .then(function (res) {
+        if (state.selectedSourcePath !== sourcePath) return;
+        var cardEl = $detailContent.querySelector(".readme-card");
+        if (cardEl && res && res.readme_markdown) {
+          cardEl.innerHTML = renderMarkdownSafe(res.readme_markdown);
+        }
+      })
+      .catch(function () {});
   }
 
   function closeDetail() {

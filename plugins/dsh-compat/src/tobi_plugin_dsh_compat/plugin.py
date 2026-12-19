@@ -34,7 +34,7 @@ from .theme_import import import_dsh_theme
 app = PluginApp(
     plugin_id="tobi-official/dsh-compat",
     name="DeepSeek Harness (dsh) Sandboxed Bridge",
-    version="0.3.1",
+    version="0.3.2",
 )
 
 manager = DshBridgeManager()
@@ -446,7 +446,7 @@ async def rpc_trust(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
 @app.rpc("load")
 async def rpc_load(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     cfg = _extract_settings(ctx)
-    return await manager.load_bundle(
+    res = await manager.load_bundle(
         str(params.get("path") or ""),
         pinned_abi=cfg["pinned_abi"],
         require_trust_pin=cfg["require_trust_pin"],
@@ -455,6 +455,13 @@ async def rpc_load(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
         explicit_secret=cfg["explicit_secret"],
         timeout=cfg["timeout"],
     )
+    return {
+        "ok": True,
+        "loaded": [
+            {"plugin_id": item["plugin_id"], "tools_count": len(item.get("tools", []))}
+            for item in res.get("loaded", [])
+        ],
+    }
 
 
 @app.rpc("unload")
@@ -485,12 +492,22 @@ async def rpc_import_theme(ctx: RpcContext, params: dict[str, Any]) -> dict[str,
 @app.rpc("install")
 async def rpc_install(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     cfg = _extract_settings(ctx)
-    return await manager.install_npm_package(
+    res = await manager.install_npm_package(
         str(params.get("package_spec") or ""),
         pinned_abi=cfg["pinned_abi"],
         node_executable=cfg["node_executable"],
         registry=str(params.get("registry") or ""),
     )
+    rec = dict(res.get("record") or {})
+    rec.pop("readme_markdown", None)
+    return {
+        "ok": True,
+        "package_spec": res["package_spec"],
+        "package_path": res["package_path"],
+        "install_cmd": res.get("install_cmd", ""),
+        "audit": res["audit"],
+        "record": rec,
+    }
 
 
 @app.rpc("registry")
@@ -505,14 +522,23 @@ async def rpc_registry(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any
         explicit_secret=cfg["explicit_secret"],
         timeout=cfg["timeout"],
     )
-    bundles = await manager.get_registry_state(timeout=cfg["timeout"])
+    bundles = await manager.get_registry_state(include_readme=False, timeout=cfg["timeout"])
     return {"ok": True, "bundles": bundles}
+
+
+@app.rpc("readme")
+async def rpc_readme(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    del ctx
+    return {
+        "ok": True,
+        "readme_markdown": manager.get_bundle_readme(str(params.get("source_path") or "")),
+    }
 
 
 @app.rpc("toggle_bundle")
 async def rpc_toggle_bundle(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     cfg = _extract_settings(ctx)
-    return await manager.set_bundle_enabled(
+    res = await manager.set_bundle_enabled(
         str(params.get("source_path") or ""),
         bool(params.get("enabled", False)),
         pinned_abi=cfg["pinned_abi"],
@@ -522,6 +548,11 @@ async def rpc_toggle_bundle(ctx: RpcContext, params: dict[str, Any]) -> dict[str
         explicit_secret=cfg["explicit_secret"],
         timeout=cfg["timeout"],
     )
+    return {
+        "ok": True,
+        "enabled": bool(params.get("enabled", False)),
+        "loaded_count": len(res.get("loaded", [])) if isinstance(res, dict) else 0,
+    }
 
 
 @app.rpc("toggle_component")
