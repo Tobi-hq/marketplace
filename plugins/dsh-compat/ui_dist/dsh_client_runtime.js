@@ -528,7 +528,26 @@
         if (name) services[name] = value;
         return function () { if (name) delete services[name]; };
       },
-      inject: function () { return ctx; },
+      inject: function (deps, callback) {
+        var reqList = Array.isArray(deps) ? deps : (typeof deps === "string" ? [deps] : []);
+        var fn = typeof deps === "function" ? deps : callback;
+        var allPresent = true;
+        for (var i = 0; i < reqList.length; i += 1) {
+          var depName = reqList[i];
+          if (!depName) continue;
+          if (!Object.prototype.hasOwnProperty.call(services, depName) || services[depName] === undefined) {
+            allPresent = false;
+            break;
+          }
+        }
+        if (allPresent && typeof fn === "function") {
+          try {
+            var res = fn(ctx);
+            if (typeof res === "function") disposers.push(res);
+          } catch (_) {}
+        }
+        return ctx;
+      },
       locale: {
         register: function (ns, dicts) {
           localeDicts[ns] = dicts || {};

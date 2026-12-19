@@ -109,6 +109,7 @@
 
   // Full-viewport click-through hit-region bridge (tobi:hit_rects)
   var isPointerDown = false;
+  var pointerWatchdog = null;
   var lastHitSig = "";
   var hitTimer = null;
   var SHADOW_PAD = 36;
@@ -218,19 +219,44 @@
     });
   }
 
-  document.addEventListener("pointerdown", function () {
+  function armPointerWatchdog() {
+    if (pointerWatchdog) clearTimeout(pointerWatchdog);
+    pointerWatchdog = setTimeout(function () {
+      pointerWatchdog = null;
+      releasePointer();
+    }, 3500);
+  }
+
+  document.addEventListener("pointerdown", function (ev) {
+    // Only primary button drag needs temporary full-stage capture; right-click menus must never lock the host UI
+    if (ev && typeof ev.button === "number" && ev.button !== 0) return;
     isPointerDown = true;
+    armPointerWatchdog();
     pushHitRects(true);
   }, true);
 
   function releasePointer() {
+    if (pointerWatchdog) {
+      clearTimeout(pointerWatchdog);
+      pointerWatchdog = null;
+    }
     if (!isPointerDown) return;
     isPointerDown = false;
     pushHitRects(true);
     setTimeout(function () { pushHitRects(false); }, 60);
   }
+  window.addEventListener("pointermove", function (ev) {
+    if (!isPointerDown) return;
+    if (ev && typeof ev.buttons === "number" && ev.buttons === 0) {
+      releasePointer();
+    } else {
+      armPointerWatchdog();
+    }
+  }, true);
   window.addEventListener("pointerup", releasePointer, true);
+  window.addEventListener("mouseup", releasePointer, true);
   window.addEventListener("pointercancel", releasePointer, true);
+  window.addEventListener("contextmenu", releasePointer, true);
   window.addEventListener("blur", releasePointer);
   window.addEventListener("resize", scheduleHitSync);
   document.addEventListener("transitionend", scheduleHitSync, true);

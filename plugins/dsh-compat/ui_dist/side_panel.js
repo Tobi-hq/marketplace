@@ -11,6 +11,7 @@
   var mountedClients = {};
   var failedClients = {};
   var registeredTabs = []; // [{ id, title, Comp }]
+  var slotBodyById = {}; // tabId -> Comp (for 2-stage sidebar.right.pane.tab registrations)
   var activeTabId = "";
 
   function renderTabs() {
@@ -38,7 +39,11 @@
 
     var current = registeredTabs.find(function (t) { return t.id === activeTabId; });
     $body.innerHTML = "";
-    if (!current || typeof current.Comp !== "function") return;
+    var CompFn = current && (typeof current.Comp === "function" ? current.Comp : slotBodyById[current.id]);
+    if (!current || typeof CompFn !== "function") {
+      $body.innerHTML = '<div class="sp-empty">正在加载标签页内容…</div>';
+      return;
+    }
     var mountEl = document.createElement("div");
     mountEl.style.width = "100%";
     mountEl.style.height = "100%";
@@ -49,7 +54,7 @@
           subscribe: function () { return function () {}; },
           getSnapshot: function () { return { value: {}, writable: false }; },
         };
-        window.preact.render(rt.reactImpl.createElement(current.Comp, { scope: defaultScope }), mountEl);
+        window.preact.render(rt.reactImpl.createElement(CompFn, { scope: defaultScope }), mountEl);
       }
     } catch (err) {
       mountEl.textContent = "侧栏组件渲染失败：" + (err && err.message ? err.message : String(err));
@@ -83,12 +88,17 @@
       if (mod && typeof mod.apply === "function") {
         var ctx = rt.createVirtualClientContext(disposers, {
           onRegisterSideTab: function (meta, Comp, disp) {
-            var tabId = String((meta && (meta.id || meta.name)) || entry.name + "_" + registeredTabs.length);
+            var tabId = String((meta && (meta.id || meta.key || meta.name)) || entry.name + "_" + registeredTabs.length);
             var title = String((meta && (meta.title || meta.label || meta.name)) || entry.name);
-            var CompFn = typeof Comp === "function" ? Comp : (meta && (meta.component || meta.render));
-            if (typeof CompFn !== "function") return function () {};
-            var item = { id: tabId, title: title, Comp: CompFn };
-            registeredTabs.push(item);
+            var CompFn = typeof Comp === "function" ? Comp : (meta && (meta.component || meta.render || meta.Component));
+            var existing = registeredTabs.find(function (t) { return t.id === tabId; });
+            var item = existing || { id: tabId, title: title, Comp: CompFn || slotBodyById[tabId] || null };
+            if (existing) {
+              existing.title = title;
+              if (CompFn) existing.Comp = CompFn;
+            } else {
+              registeredTabs.push(item);
+            }
             renderTabs();
             var remove = function () {
               var idx = registeredTabs.indexOf(item);
@@ -97,6 +107,22 @@
             };
             disp.push(remove);
             return remove;
+          },
+          onRegisterSlot: function (meta, Comp, disp) {
+            if (meta && meta.name === "sidebar.right.pane.tab" && typeof Comp === "function") {
+              var keyId = String(meta.id || meta.key || meta.tabId || meta.tab || entry.name);
+              slotBodyById[keyId] = Comp;
+              registeredTabs.forEach(function (t) {
+                if (t.id === keyId && !t.Comp) t.Comp = Comp;
+              });
+              renderTabs();
+              var removeSlot = function () {
+                delete slotBodyById[keyId];
+              };
+              disp.push(removeSlot);
+              return removeSlot;
+            }
+            return function () {};
           },
         });
         await mod.apply(ctx);
