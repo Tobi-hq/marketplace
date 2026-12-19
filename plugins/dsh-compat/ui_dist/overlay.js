@@ -294,7 +294,10 @@
       Object.keys(mountedClients).forEach(function (k) {
         if (!activeKeys[k]) unmountClient(k);
       });
-      scheduleHitSync();
+      pushHitRects(true);
+      setTimeout(function () {
+        pushHitRects(false);
+      }, 100);
     } catch (_) {
       // keep polling quietly
     }
@@ -307,7 +310,7 @@
   //    CSS clip-path: path(...), passing all other clicks straight through to Tobi Desktop.
   var isPointerDown = false;
   var lastHitSig = "";
-  var hitRaf = null;
+  var hitTimer = null;
   var SHADOW_PAD = 36;
 
   function collectVisibleHitRects() {
@@ -344,12 +347,14 @@
     postToHost({ type: "tobi:hit_rects", rects: rects, full: isPointerDown });
   }
 
+  // Use setTimeout (never requestAnimationFrame) because Chromium throttles rAF inside
+  // opaque-origin sandboxed iframes while clip-path is empty (0 visible pixels).
   function scheduleHitSync() {
-    if (hitRaf) return;
-    hitRaf = requestAnimationFrame(function () {
-      hitRaf = null;
+    if (hitTimer) return;
+    hitTimer = setTimeout(function () {
+      hitTimer = null;
       pushHitRects(false);
-    });
+    }, 16);
   }
 
   if (typeof MutationObserver !== "undefined" && document.body) {
