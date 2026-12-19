@@ -55,7 +55,18 @@
           subscribe: function () { return function () {}; },
           getSnapshot: function () { return { value: {}, writable: false }; },
         };
-        var props = { scope: defaultScope };
+        var props = {
+          scope: defaultScope,
+          tabId: current.id,
+          useTabInfo: function () {
+            return {
+              id: current.id,
+              title: current.title || current.id,
+              active: true,
+              params: {},
+            };
+          },
+        };
         var slotMeta = (slotRec && slotRec.meta) || current.meta;
         if (slotMeta && typeof slotMeta.inject === "function") {
           try {

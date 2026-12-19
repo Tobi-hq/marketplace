@@ -36,6 +36,9 @@ export class Service {
   constructor(ctx, name) {
     this.ctx = ctx;
     this.name = name;
+    if (ctx && typeof ctx.provide === "function" && typeof name === "string" && name) {
+      ctx.provide(name, this);
+    }
   }
 }
 
