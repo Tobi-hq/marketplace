@@ -215,12 +215,16 @@
   window.WebSocket.CLOSING = 2;
   window.WebSocket.CLOSED = 3;
 
-  // 3. Minimal virtual require() + window.__ModuleLoader__ for dsh client.js bundles
-  var reactStub = {
+  // 3. Real Preact-backed virtual require() + window.__ModuleLoader__ for dsh client.js bundles
+  var reactImpl = window.preactCompat || {
     createElement: function () {
       return null;
     },
     Fragment: Symbol("Fragment"),
+    render: function () {},
+    createPortal: function (v) {
+      return v;
+    },
     useState: function (v) {
       return [typeof v === "function" ? v() : v, function () {}];
     },
@@ -235,15 +239,36 @@
       return { current: v };
     },
   };
-  var jsxStub = {
-    jsx: reactStub.createElement,
-    jsxs: reactStub.createElement,
-    Fragment: reactStub.Fragment,
+  var jsxImpl = window.jsxRuntime || {
+    jsx: reactImpl.createElement,
+    jsxs: reactImpl.createElement,
+    Fragment: reactImpl.Fragment,
+  };
+  var reactDomImpl = {
+    render: reactImpl.render,
+    createPortal: reactImpl.createPortal || function (v) { return v; },
+    flushSync: function (fn) {
+      return typeof fn === "function" ? fn() : undefined;
+    },
+  };
+  var reactDomClientImpl = {
+    createRoot: function (container) {
+      return {
+        render: function (vnode) {
+          if (reactImpl.render) reactImpl.render(vnode, container);
+        },
+        unmount: function () {
+          if (reactImpl.render) reactImpl.render(null, container);
+        },
+      };
+    },
   };
 
   function virtualRequire(spec) {
-    if (spec === "react") return reactStub;
-    if (spec === "react/jsx-runtime" || spec === "react/jsx-dev-runtime") return jsxStub;
+    if (spec === "react") return reactImpl;
+    if (spec === "react/jsx-runtime" || spec === "react/jsx-dev-runtime") return jsxImpl;
+    if (spec === "react-dom") return reactDomImpl;
+    if (spec === "react-dom/client") return reactDomClientImpl;
     return {};
   }
 
@@ -269,40 +294,23 @@
       host.setAttribute("data-dsh-slot", "shell.overlay");
       document.body.appendChild(host);
       slotHosts.push(host);
-      var cleanups = [];
-      var prevEffect = reactStub.useEffect;
-      var prevRef = reactStub.useRef;
       try {
-        // Minimal single-pass hook runner so thin wrapper components like BaifanLayer
-        // (useRef + useEffect -> mount(ctx, ref.current)) mount cleanly into `host`.
-        var refs = [];
-        reactStub.useRef = function (init) {
-          var r = { current: init == null ? host : init };
-          refs.push(r);
-          return r;
-        };
-        var effects = [];
-        reactStub.useEffect = function (fn) {
-          if (typeof fn === "function") effects.push(fn);
-        };
-        Comp({});
-        for (var i = 0; i < effects.length; i += 1) {
-          try {
-            var c = effects[i]();
-            if (typeof c === "function") cleanups.push(c);
-          } catch (_) {}
+        if (window.preact && typeof window.preact.render === "function") {
+          window.preact.render(reactImpl.createElement(Comp, null), host);
+        } else {
+          Comp({});
         }
-      } catch (_) {
-      } finally {
-        reactStub.useEffect = prevEffect;
-        reactStub.useRef = prevRef;
+      } catch (err) {
+        if (typeof console !== "undefined" && console.warn) {
+          console.warn("[dsh-compat] slot component render error:", err);
+        }
       }
       var dispose = function () {
-        for (var j = cleanups.length - 1; j >= 0; j -= 1) {
-          try {
-            cleanups[j]();
-          } catch (_) {}
-        }
+        try {
+          if (window.preact && typeof window.preact.render === "function") {
+            window.preact.render(null, host);
+          }
+        } catch (_) {}
         if (host.parentNode) host.parentNode.removeChild(host);
       };
       disposers.push(dispose);
@@ -471,17 +479,27 @@
   function collectVisibleHitRects() {
     var rects = [];
     var candidates = [];
-    var children = document.body ? document.body.children : [];
-    for (var c = 0; c < children.length; c += 1) {
-      var child = children[c];
-      if (child && child.hasAttribute && child.hasAttribute("data-dsh-slot")) {
-        for (var k = 0; k < child.children.length; k += 1) {
-          candidates.push(child.children[k]);
+
+    function enqueueVisible(parent, depth) {
+      if (!parent || !parent.children || depth > 3) return;
+      for (var c = 0; c < parent.children.length; c += 1) {
+        var child = parent.children[c];
+        if (!child || child.tagName === "SCRIPT" || child.tagName === "STYLE" || child.hidden) continue;
+        var st = window.getComputedStyle(child);
+        if (!st || st.display === "none" || st.visibility === "hidden") continue;
+        var r = child.getBoundingClientRect();
+        if (
+          (child.hasAttribute && child.hasAttribute("data-dsh-slot")) ||
+          (r.width <= 4 && r.height <= 4 && child.children && child.children.length > 0)
+        ) {
+          enqueueVisible(child, depth + 1);
+        } else {
+          candidates.push(child);
         }
-      } else {
-        candidates.push(child);
       }
     }
+    enqueueVisible(document.body, 0);
+
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
     for (var i = 0; i < candidates.length; i += 1) {
@@ -523,12 +541,53 @@
     }, 16);
   }
 
+  // Rewrite virtual webServer <img src="/plugin-ui/.../overlay.html/..."> URLs to data: URLs
+  // via window.fetch() -> http_proxy so plugin-served images render under Tobi's strict CSP.
+  var proxiedImgCache = {};
+  function proxyVirtualMediaInDom() {
+    var imgs = document.querySelectorAll ? document.querySelectorAll("img[src]") : [];
+    for (var i = 0; i < imgs.length; i += 1) {
+      var img = imgs[i];
+      var rawSrc = img.getAttribute("src") || "";
+      if (!rawSrc || rawSrc.indexOf("data:") === 0 || img.getAttribute("data-tobi-proxied") === rawSrc) {
+        continue;
+      }
+      if (rawSrc.indexOf("/overlay.html/") === -1 && rawSrc.indexOf("/dsh-") === -1) {
+        continue;
+      }
+      img.setAttribute("data-tobi-proxied", rawSrc);
+      if (proxiedImgCache[rawSrc]) {
+        img.src = proxiedImgCache[rawSrc];
+        continue;
+      }
+      (function (el, url) {
+        window.fetch(url)
+          .then(function (resp) {
+            if (!resp || !resp.ok) return null;
+            var ct = (resp.headers && resp.headers.get && resp.headers.get("content-type")) || "image/png";
+            return resp.arrayBuffer().then(function (buf) {
+              var bytes = new Uint8Array(buf);
+              var bin = "";
+              for (var j = 0; j < bytes.length; j += 1) bin += String.fromCharCode(bytes[j]);
+              var dataUrl = "data:" + ct + ";base64," + btoa(bin);
+              proxiedImgCache[url] = dataUrl;
+              el.src = dataUrl;
+            });
+          })
+          .catch(function () {});
+      })(img, rawSrc);
+    }
+  }
+
   if (typeof MutationObserver !== "undefined" && document.body) {
-    new MutationObserver(scheduleHitSync).observe(document.body, {
+    new MutationObserver(function () {
+      proxyVirtualMediaInDom();
+      scheduleHitSync();
+    }).observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["hidden", "class", "style"],
+      attributeFilter: ["hidden", "class", "style", "src"],
     });
   }
 
