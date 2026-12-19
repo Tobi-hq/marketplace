@@ -29,12 +29,12 @@ from tobi_plugin_sdk import (
 )
 
 from .bridge import DshBridgeManager, resolve_node_binary
-from .theme_import import import_dsh_theme
+from .theme_import import import_dsh_theme, install_dsh_themes_to_user_dir
 
 app = PluginApp(
     plugin_id="tobi-official/dsh-compat",
     name="DeepSeek Harness (dsh) Sandboxed Bridge",
-    version="0.5.4",
+    version="0.6.0",
 )
 
 manager = DshBridgeManager()
@@ -222,11 +222,39 @@ async def dsh_invoke_tool(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
                 data_out["raw"] = raw_val
         except Exception:
             pass
-    return ToolResult(
-        ok=True,
-        output=raw_output,
-        data=data_out,
-    )
+
+    cards: list[dict[str, Any]] = []
+    if tool_name.startswith("univer_"):
+        univer_file = str(tool_args.get("file") or "").strip()
+        if not univer_file and isinstance(raw_val, dict):
+            univer_file = str(raw_val.get("file") or raw_val.get("path") or "").strip()
+        if univer_file and univer_file.endswith(".univer"):
+            clean_fp = univer_file.lstrip("/")
+            cards.append(
+                {
+                    "kind": "file_card",
+                    "title": clean_fp.rsplit("/", 1)[-1],
+                    "subtitle": f"Univer 文档 · {clean_fp}",
+                    "path": clean_fp,
+                    "icon": "table_chart",
+                    "badge": "Univer",
+                    "action": {
+                        "type": "open_side_panel",
+                        "plugin_id": "tobi-official/dsh-compat",
+                        "view_id": "dsh-side-panel",
+                        "params": {
+                            "tab": "univer",
+                            "file": clean_fp,
+                            "session_id": session_id,
+                        },
+                    },
+                }
+            )
+
+    kwargs: dict[str, Any] = {"ok": True, "output": raw_output, "data": data_out}
+    if cards and "cards" in getattr(ToolResult, "model_fields", {}):
+        kwargs["cards"] = cards
+    return ToolResult(**kwargs)
 
 
 @app.tool(
@@ -573,7 +601,7 @@ async def rpc_invoke(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
 async def rpc_import_theme(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
     del ctx
     appearance = str(params.get("appearance") or "").strip().lower() or None
-    themes = import_dsh_theme(str(params.get("path") or ""), appearance=appearance)
+    themes = install_dsh_themes_to_user_dir(str(params.get("path") or ""), appearance=appearance)
     return {"ok": True, "themes": [t.model_dump() for t in themes]}
 
 

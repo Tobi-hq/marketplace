@@ -26,6 +26,28 @@
         currentContext.workspace = nextWs;
         renderTabs();
       }
+      return;
+    }
+    if (d.type === "tobi:side_panel:open") {
+      var p = (d.params && typeof d.params === "object") ? d.params : {};
+      var wantTab = String(p.tab || "").toLowerCase();
+      var wantFile = String(p.file || p.path || "").trim().replace(/^\/+/, "");
+      var wantSid = String(p.session_id || currentContext.threadId || "tobi-session");
+      if (p.session_id) currentContext.threadId = String(p.session_id);
+      var matched = registeredTabs.find(function (t) {
+        return wantTab && String(t.id || "").toLowerCase().indexOf(wantTab) !== -1;
+      });
+      if (matched) {
+        activeTabId = matched.id;
+        if (wantFile) {
+          matched.filePath = wantFile;
+          var encPath = wantFile.split("/").map(encodeURIComponent).join("/");
+          matched.contentId = String(p.contentId || ("dsh-resource://file/session/" + encodeURIComponent(wantSid) + "/" + encPath));
+        } else if (p.contentId) {
+          matched.contentId = String(p.contentId);
+        }
+        renderTabs();
+      }
     }
   });
 

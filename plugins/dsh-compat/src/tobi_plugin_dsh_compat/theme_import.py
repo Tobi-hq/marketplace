@@ -10,23 +10,46 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 from tobi_plugin_sdk import SdkModel
 
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 _CSS_VAR_RE = re.compile(r"(--[A-Za-z0-9_-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\b")
+_WALLPAPER_CANDIDATE_NAMES = (
+    "assets/background.jpg",
+    "assets/background.jpeg",
+    "assets/background.png",
+    "assets/background.webp",
+    "assets/default-wallpaper.webp",
+    "assets/default-wallpaper.jpg",
+    "assets/default-wallpaper.png",
+    "assets/wallpaper.webp",
+    "assets/wallpaper.jpg",
+    "assets/wallpaper.png",
+    "background.jpg",
+    "background.png",
+    "background.webp",
+)
+
+
+def default_user_themes_dir() -> Path:
+    return Path.home() / ".tobi" / "themes"
 
 
 class ImportedTobiTheme(SdkModel):
     """Single pure-data Tobi theme generated from a dsh theme package."""
 
+    id: str = ""
     name: str
     appearance: str  # "dark" | "light"
     description: str
     source_path: str
     extracted_token_count: int
     tokens: dict[str, str]
+    wallpaper_source: str | None = None
+    installed_file: str | None = None
 
 
 def _normalize_hex(value: str, *, opaque: bool = False) -> str | None:
@@ -124,12 +147,44 @@ def _extract_raw_tokens(source: Path) -> tuple[str, str, dict[str, dict[str, str
         )
         if p is not None and p.is_file()
     ]
+    themes_sub = pkg_dir / "themes"
+    if themes_sub.is_dir():
+        css_candidates.extend(sorted(themes_sub.glob("*.css"))[:8])
     for cf in css_candidates:
         css_text = cf.read_text(encoding="utf-8", errors="ignore")
         for var_name, hex_val in _CSS_VAR_RE.findall(css_text):
             modes["dark"].setdefault(var_name, hex_val)
 
+    # 3. Static read-only regex scan of bundled JS CSS literals (zero JS execution)
+    if not modes["dark"] and not modes["light"]:
+        for js_cand in (
+            pkg_dir / "client.js",
+            pkg_dir / "lib" / "client.js",
+            pkg_dir / "dist" / "client.js",
+            pkg_dir / "index.js",
+            pkg_dir / "lib" / "index.js",
+        ):
+            if js_cand.is_file() and js_cand.stat().st_size <= 600_000:
+                js_text = js_cand.read_text(encoding="utf-8", errors="ignore")
+                for var_name, hex_val in _CSS_VAR_RE.findall(js_text):
+                    if var_name.startswith("--dsw-"):
+                        modes["dark"].setdefault(var_name, hex_val)
+
     return theme_name, description, modes
+
+
+def _find_local_wallpaper(target: Path) -> Path | None:
+    pkg_dir = target if target.is_dir() else target.parent
+    for rel in _WALLPAPER_CANDIDATE_NAMES:
+        cand = pkg_dir / rel
+        if cand.is_file() and cand.stat().st_size <= 12 * 1024 * 1024:
+            return cand
+    return None
+
+
+def _slugify_theme_id(name: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9_-]+", "-", name.strip().lower()).strip("-")
+    return s[:64] or "dsh-theme"
 
 
 def _build_tobi_tokens(raw: dict[str, str], appearance: str) -> dict[str, str]:
@@ -237,18 +292,92 @@ def import_dsh_theme(
     selected = (
         [appearance] if appearance in ("dark", "light") and modes.get(appearance) else available
     )
+    wallpaper_src = _find_local_wallpaper(target)
     results: list[ImportedTobiTheme] = []
     for mode in selected:
         raw = modes[mode]
         suffix = f" ({mode})" if len(selected) > 1 else ""
+        display_name = f"{theme_name}{suffix}"
+        slug = _slugify_theme_id(f"dsh-{theme_name}-{mode}" if len(selected) > 1 else f"dsh-{theme_name}")
         results.append(
             ImportedTobiTheme(
-                name=f"{theme_name}{suffix}",
+                id=slug,
+                name=display_name,
                 appearance=mode,
                 description=description,
                 source_path=str(target),
                 extracted_token_count=len(raw),
                 tokens=_build_tobi_tokens(raw, mode),
+                wallpaper_source=str(wallpaper_src) if wallpaper_src else None,
             )
         )
     return results
+
+
+def install_dsh_themes_to_user_dir(
+    source_path: str | Path,
+    *,
+    appearance: str | None = None,
+    user_themes_dir: Path | None = None,
+) -> list[ImportedTobiTheme]:
+    """Extract pure-data themes (and optional local wallpaper) into ``~/.tobi/themes/``."""
+    themes = import_dsh_theme(source_path, appearance=appearance)
+    out_dir = (user_themes_dir or default_user_themes_dir()).expanduser().resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    installed: list[ImportedTobiTheme] = []
+    for t in themes:
+        slug = t.id or _slugify_theme_id(t.name)
+        payload: dict[str, object] = {
+            "id": slug,
+            "name": t.name,
+            "appearance": t.appearance,
+            "description": t.description,
+            "tokens": t.tokens,
+        }
+        if t.wallpaper_source:
+            wp_src = Path(t.wallpaper_source)
+            if wp_src.is_file():
+                assets_dir = out_dir / "assets"
+                assets_dir.mkdir(parents=True, exist_ok=True)
+                wp_name = f"{slug}{wp_src.suffix.lower()}"
+                wp_dst = assets_dir / wp_name
+                shutil.copy2(wp_src, wp_dst)
+                payload["wallpaper"] = {
+                    "file": f"assets/{wp_name}",
+                    "opacity": 0.16,
+                    "blur": 6,
+                    "glass": True,
+                }
+        theme_file = out_dir / f"{slug}.json"
+        theme_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        installed.append(t.model_copy(update={"id": slug, "installed_file": str(theme_file)}))
+    return installed
+
+
+def remove_dsh_user_themes(
+    theme_slugs: list[str],
+    *,
+    user_themes_dir: Path | None = None,
+) -> list[str]:
+    """Delete previously installed user theme JSON files and associated wallpaper assets."""
+    out_dir = (user_themes_dir or default_user_themes_dir()).expanduser().resolve()
+    removed: list[str] = []
+    for raw_slug in theme_slugs:
+        slug = _slugify_theme_id(str(raw_slug or ""))
+        if not slug:
+            continue
+        tf = out_dir / f"{slug}.json"
+        if tf.is_file():
+            try:
+                data = json.loads(tf.read_text(encoding="utf-8"))
+                wp = data.get("wallpaper") if isinstance(data, dict) else None
+                if isinstance(wp, dict) and isinstance(wp.get("file"), str):
+                    wp_path = (out_dir / wp["file"]).resolve()
+                    if wp_path.is_file() and str(wp_path).startswith(str(out_dir)):
+                        wp_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            tf.unlink(missing_ok=True)
+            removed.append(slug)
+    return removed

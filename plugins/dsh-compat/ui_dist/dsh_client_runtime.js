@@ -38,6 +38,7 @@
   var nextId = 1;
   var pending = {};
   var shortcutHandlers = {}; // id -> fn
+  var composerActionHandlers = {}; // id -> fn(draft)
   var sessionCache = { byId: {}, items: [], listeners: [] };
   var activeContext = { threadId: "", workspace: "" };
   var latestAssetBaseUrl = "";
@@ -124,6 +125,10 @@
     }
     if (d.type === "tobi:shortcut:triggered" && d.id && shortcutHandlers[d.id]) {
       try { shortcutHandlers[d.id](); } catch (_) {}
+      return;
+    }
+    if (d.type === "tobi:composer:action_triggered" && d.id && composerActionHandlers[d.id]) {
+      try { composerActionHandlers[d.id](String(d.draft || "")); } catch (_) {}
       return;
     }
     if (d.type === "tobi:rpc:response" && pending[d.id]) {
@@ -792,11 +797,30 @@
     return ctx;
   }
 
+  function registerComposerAction(def, handler) {
+    if (!def || !def.id || !def.label) return function () {};
+    var id = String(def.id);
+    if (typeof handler === "function") composerActionHandlers[id] = handler;
+    postToHost({
+      type: "tobi:composer:register_action",
+      id: id,
+      label: String(def.label),
+      icon: def.icon ? String(def.icon) : undefined,
+      tooltip: def.tooltip ? String(def.tooltip) : undefined,
+      disabled: Boolean(def.disabled),
+    });
+    return function () {
+      delete composerActionHandlers[id];
+      postToHost({ type: "tobi:composer:unregister_action", id: id });
+    };
+  }
+
   window.TobiDshRuntime = {
     postToHost: postToHost,
     callRawRpc: callRawRpc,
     callPluginRpc: callPluginRpc,
     refreshSessions: refreshSessions,
+    registerComposerAction: registerComposerAction,
     reactImpl: reactImpl,
     loadExternalScript: loadExternalScript,
     takeLastLoadedModule: function () {

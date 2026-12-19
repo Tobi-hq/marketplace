@@ -485,6 +485,9 @@
       '<span class="pill pill-abi">版本 ' + esc(bundle.version || "0.0.0") + "</span>" +
       (bundle.trusted ? '<span class="pill pill-safe">SHA-256 已钉扎</span>' : '<span class="pill pill-warn">未钉扎</span>') +
       '<span class="pill pill-abi">' + Number(bundle.total_tools || 0) + " 个工具</span>" +
+      (/(theme|wallpaper|skin)/i.test(String(bundle.name || ""))
+        ? '<button class="btn btn-primary btn-sm" id="btn-register-tobi-theme" type="button">零 JS 注册到 Tobi 外观主题</button>'
+        : "") +
       "</div>" +
       "</div>" +
       "</div>" +
@@ -502,6 +505,24 @@
       '<div class="source-row"><span class="source-key">SHA-256</span><span class="source-val mono">' + esc(bundle.sha256 || "") + "</span></div>" +
       "</div>" +
       "</section>";
+
+    var $btnRegTheme = $detailContent.querySelector("#btn-register-tobi-theme");
+    if ($btnRegTheme) {
+      $btnRegTheme.addEventListener("click", async function () {
+        $btnRegTheme.disabled = true;
+        $btnRegTheme.textContent = "正在提取并注册…";
+        try {
+          var res = await callRpc("import_theme", { path: bundle.source_path });
+          var themes = (res && res.themes) || [];
+          notify("已零 JS 注册 " + themes.length + " 套主题到 ~/.tobi/themes/，可在 Tobi「设置 → 外观」切换或删除", "success");
+        } catch (err) {
+          notify("注册主题失败：" + err.message, "error");
+        } finally {
+          $btnRegTheme.disabled = false;
+          $btnRegTheme.textContent = "零 JS 注册到 Tobi 外观主题";
+        }
+      });
+    }
 
     $detailContent.querySelectorAll("[data-open-comp-settings]").forEach(function (btn) {
       btn.addEventListener("click", function () {
