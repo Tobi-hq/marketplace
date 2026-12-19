@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "source_name": "Tobi Official Marketplace",
-  "updated_at": "2026-12-19T09:58:05Z",
+  "updated_at": "2026-12-19T10:38:45Z",
   "plugins": [
     {
       "id": "tobi-official/chatgpt-subscription",
@@ -135,19 +135,19 @@
         "sandbox"
       ],
       "homepage": "https://github.com/Tobi-hq/marketplace/tree/main/plugins/dsh-compat",
-      "latest": "0.4.19",
+      "latest": "0.5.0",
       "versions": {
-        "0.4.19": {
+        "0.5.0": {
           "plugin_api": "1",
           "tier": "stable",
           "python_requires": ">=3.11",
           "source": {
             "kind": "git",
             "url": "https://github.com/Tobi-hq/marketplace.git",
-            "commit": "6dbc1762f8e1992d9725902eeb1a446a76e93d75",
+            "commit": "ce77ae47f3c8ad8cba12ecca792f99b0f749005f",
             "subdir": "plugins/dsh-compat"
           },
-          "sha256_manifest": "1f47645d44ab2a69a208e1df49503e2c539f58e7f0ed9fcd156a3885ea81fbd0",
+          "sha256_manifest": "81123b49edf79ec690fb932c5d8db06f21a6b86448d6ab8ebafc727f8c10afc3",
           "permissions": {
             "fs_read": true,
             "fs_write": true,
@@ -157,7 +157,7 @@
             ],
             "spawn_subprocesses": true,
             "sandbox_exec": false,
-            "rpc_read_thread": false,
+            "rpc_read_thread": true,
             "rpc_write_thread": false,
             "kernel_in_process": false
           },
