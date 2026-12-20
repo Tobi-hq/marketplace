@@ -42,6 +42,28 @@
     });
   }
 
+  function callHostRpc(method, params, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var id = "host_" + String(nextId++) + "_" + Math.random().toString(36).slice(2, 7);
+      var timer = window.setTimeout(function () {
+        if (!pending[id]) return;
+        delete pending[id];
+        reject(new Error("RPC 请求超时：" + method));
+      }, timeoutMs || 15000);
+      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      postToHost({
+        type: "tobi:rpc",
+        id: id,
+        method: method,
+        params: params || {},
+      });
+    });
+  }
+
+  function triggerHostThemeRefresh() {
+    callHostRpc("theme.list", {}, 8000).catch(function () {});
+  }
+
   function callRpc(method, params, timeoutMs) {
     return new Promise(function (resolve, reject) {
       var id = "dsh_" + String(nextId++) + "_" + Math.random().toString(36).slice(2, 7);
@@ -541,6 +563,7 @@
         try {
           var res = await callRpc("import_theme", { path: bundle.source_path });
           var themes = (res && res.themes) || [];
+          triggerHostThemeRefresh();
           notify("已零 JS 注册 " + themes.length + " 套主题到 ~/.tobi/themes/，可在 Tobi「设置 → 外观」切换或删除", "success");
         } catch (err) {
           notify("注册主题失败：" + err.message, "error");
@@ -823,6 +846,7 @@
         (r.new_version || "?") +
         "）";
       if (r.theme_updated) {
+        triggerHostThemeRefresh();
         msg += "，并已原地更新 Tobi 外观主题（保留你的自定义设置）";
       }
       notify(msg, "success");
