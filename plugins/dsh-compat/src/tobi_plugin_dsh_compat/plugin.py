@@ -646,16 +646,33 @@ async def rpc_install_status(ctx: RpcContext, params: dict[str, Any]) -> dict[st
     if isinstance(res, dict) and isinstance(res.get("record"), dict):
         rec = dict(res["record"])
         rec.pop("readme_markdown", None)
+        cleaned = dict(res)
+        cleaned["record"] = rec
         job = dict(job)
-        job["result"] = {
-            "ok": True,
-            "package_spec": res["package_spec"],
-            "package_path": res["package_path"],
-            "install_cmd": res.get("install_cmd", ""),
-            "audit": res["audit"],
-            "record": rec,
-        }
+        job["result"] = cleaned
     return job
+
+
+@app.rpc("check_updates")
+async def rpc_check_updates(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    del ctx
+    registry = str(params.get("registry") or "").strip()
+    updates = await manager.check_updates(registry=registry)
+    return {"ok": True, "updates": updates}
+
+
+@app.rpc("update_start")
+async def rpc_update_start(ctx: RpcContext, params: dict[str, Any]) -> dict[str, Any]:
+    cfg = _extract_settings(ctx)
+    return manager.start_update_job(
+        str(params.get("source_path") or ""),
+        pinned_abi=cfg["pinned_abi"],
+        node_executable=cfg["node_executable"],
+        registry=str(params.get("registry") or ""),
+        allowlisted_env_keys=cfg["allowlisted_env_keys"],
+        explicit_secret=cfg["explicit_secret"],
+        timeout=max(cfg["timeout"], 240.0),
+    )
 
 
 @app.rpc("install_cancel")

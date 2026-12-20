@@ -22,6 +22,10 @@
             </p>
           </div>
           <div class="header-actions">
+            <button id="btn-check-updates" class="btn btn-secondary" type="button">
+              <span>↑</span>
+              <span>检查更新</span>
+            </button>
             <button id="btn-refresh" class="btn btn-secondary" type="button">
               <span>↻</span>
               <span>刷新</span>
@@ -159,7 +163,7 @@
           <div class="shield-box">
             <div class="shield-title">🛡️ Tobi 隔离沙箱保护已启用</div>
             <p>
-              安装强制启用 <code>--ignore-scripts</code> 阻止恶意安装脚本；运行时宿主机 <code>OPENAI_*</code> / <code>DEEPSEEK_*</code> / <code>GITHUB_TOKEN</code> 等密钥默认清洗；加载前须经静态审计与 SHA-256 信任钉扎。
+              安装强制启用 <code>--ignore-scripts</code> 阻止恶意安装脚本；运行时宿主机 <code>OPENAI_*</code> / <code>DEEPSEEK_*</code> / <code>GITHUB_TOKEN</code> 等密钥默认清洗；加载前须经静态审计与 SHA-256 哈希校验。
             </p>
           </div>
 

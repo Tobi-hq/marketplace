@@ -8,6 +8,7 @@
   var state = {
     status: null,
     bundles: [],
+    updates: {},
     selectedSourcePath: null,
     pendingInstallPath: "",
     activeTool: null,
@@ -331,6 +332,8 @@
             : enabled
               ? "已启用（恢复中…）"
               : "已停用";
+        var upd = state.updates && state.updates[b.source_path];
+        var hasUpd = Boolean(upd && upd.has_update && upd.latest_version);
         return (
           '<div class="plugin-row">' +
           '<div class="plugin-row-main" data-open-detail="' + esc(b.source_path) + '">' +
@@ -339,12 +342,16 @@
           '<div class="plugin-name">' +
           esc(b.name) +
           ' <span class="pill pill-abi">v' + esc(b.version || "0.0.0") + "</span>" +
-          (b.trusted ? '<span class="pill pill-safe">SHA-256 已钉扎</span>' : "") +
+          (hasUpd ? ' <span class="pill pill-update">新版 v' + esc(upd.latest_version) + "</span>" : "") +
+          (b.trusted ? '<span class="pill pill-safe">SHA-256 已校验</span>' : "") +
           "</div>" +
           '<div class="plugin-desc">' + esc(b.description || b.source_path) + "</div>" +
           "</div>" +
           "</div>" +
           '<div class="plugin-row-right">' +
+          (hasUpd
+            ? '<button class="btn btn-primary btn-sm" data-update-bundle="' + esc(b.source_path) + '" type="button">更新</button>'
+            : "") +
           '<span class="status-dot-label ' + statusCls + '"><span class="status-dot"></span>' + esc(statusTxt) + "</span>" +
           '<label class="switch">' +
           '<input type="checkbox" data-toggle-bundle="' + esc(b.source_path) + '"' + (enabled ? " checked" : "") + " />" +
@@ -359,6 +366,13 @@
     $pluginList.querySelectorAll("[data-open-detail]").forEach(function (el) {
       el.addEventListener("click", function () {
         openDetail(el.getAttribute("data-open-detail"));
+      });
+    });
+
+    $pluginList.querySelectorAll("[data-update-bundle]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        runBundleUpdate(btn.getAttribute("data-update-bundle"), btn);
       });
     });
 
@@ -476,15 +490,21 @@
       })
       .join("");
 
-    $detailContent.innerHTML =
+      var detailUpd = state.updates && state.updates[bundle.source_path];
+      var detailHasUpd = Boolean(detailUpd && detailUpd.has_update && detailUpd.latest_version);
+      $detailContent.innerHTML =
       '<div class="detail-header">' +
       renderIconHtml(bundle) +
       "<div>" +
       "<h1>" + esc(bundle.name) + "</h1>" +
       '<div class="detail-badges">' +
       '<span class="pill pill-abi">版本 ' + esc(bundle.version || "0.0.0") + "</span>" +
-      (bundle.trusted ? '<span class="pill pill-safe">SHA-256 已钉扎</span>' : '<span class="pill pill-warn">未钉扎</span>') +
+      (detailHasUpd ? '<span class="pill pill-update">可更新至 v' + esc(detailUpd.latest_version) + "</span>" : "") +
+      (bundle.trusted ? '<span class="pill pill-safe">SHA-256 已校验</span>' : '<span class="pill pill-warn">未校验</span>') +
       '<span class="pill pill-abi">' + Number(bundle.total_tools || 0) + " 个工具</span>" +
+      '<button class="btn ' + (detailHasUpd ? "btn-primary" : "btn-secondary") + ' btn-sm" id="btn-detail-update" type="button">' +
+      (detailHasUpd ? "更新到 v" + esc(detailUpd.latest_version) : "检查并更新") +
+      "</button>" +
       (/(theme|wallpaper|skin)/i.test(String(bundle.name || ""))
         ? '<button class="btn btn-primary btn-sm" id="btn-register-tobi-theme" type="button">零 JS 注册到 Tobi 外观主题</button>'
         : "") +
@@ -505,6 +525,13 @@
       '<div class="source-row"><span class="source-key">SHA-256</span><span class="source-val mono">' + esc(bundle.sha256 || "") + "</span></div>" +
       "</div>" +
       "</section>";
+
+    var $btnDetailUpdate = $detailContent.querySelector("#btn-detail-update");
+    if ($btnDetailUpdate) {
+      $btnDetailUpdate.addEventListener("click", function () {
+        runBundleUpdate(bundle.source_path, $btnDetailUpdate);
+      });
+    }
 
     var $btnRegTheme = $detailContent.querySelector("#btn-register-tobi-theme");
     if ($btnRegTheme) {
@@ -728,7 +755,91 @@
       (info.installCmd ? '<div class="cmd-box">$ ' + esc(info.installCmd) + "</div>" : "");
   }
 
+  async function checkAllUpdates() {
+    var $btn = document.getElementById("btn-check-updates");
+    if ($btn) {
+      $btn.disabled = true;
+      $btn.textContent = "检查中…";
+    }
+    try {
+      var res = await callRpc("check_updates", {}, 30000);
+      var map = {};
+      var count = 0;
+      ((res && res.updates) || []).forEach(function (u) {
+        if (u && u.source_path) {
+          map[u.source_path] = u;
+          if (u.has_update) count += 1;
+        }
+      });
+      state.updates = map;
+      renderList();
+      if (state.selectedSourcePath) renderDetail();
+      notify(count > 0 ? "发现 " + count + " 个插件有新版本，可点击「更新」一键升级" : "所有已安装插件均为最新版本", count > 0 ? "success" : "info");
+    } catch (err) {
+      notify("检查更新失败：" + err.message, "error");
+    } finally {
+      if ($btn) {
+        $btn.disabled = false;
+        $btn.innerHTML = "<span>↑</span><span>检查更新</span>";
+      }
+    }
+  }
+
+  async function runBundleUpdate(sourcePath, btnEl) {
+    if (!sourcePath) return;
+    var origText = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "正在更新…";
+    }
+    try {
+      var started = await callRpc("update_start", { source_path: sourcePath }, 15000);
+      var jobId = started && started.job_id;
+      if (!jobId) throw new Error("未能启动更新任务");
+      var job = started;
+      while (job.status === "running") {
+        if (btnEl) {
+          var sec = job.elapsed_s && job.elapsed_s.toFixed ? job.elapsed_s.toFixed(0) : "0";
+          btnEl.textContent = "更新中 " + sec + "s…";
+        }
+        await new Promise(function (r) { setTimeout(r, 500); });
+        job = await callRpc("install_status", { job_id: jobId }, 15000);
+      }
+      if (job.status === "error") {
+        throw new Error(job.error || "更新失败");
+      }
+      if (job.status === "cancelled") {
+        notify("已取消更新", "info");
+        return;
+      }
+      var r = job.result || {};
+      delete state.updates[sourcePath];
+      var msg =
+        "已更新 " +
+        (r.package_spec || "插件") +
+        "（v" +
+        (r.old_version || "?") +
+        " → v" +
+        (r.new_version || "?") +
+        "）";
+      if (r.theme_updated) {
+        msg += "，并已原地更新 Tobi 外观主题（保留你的自定义设置）";
+      }
+      notify(msg, "success");
+      await refreshAll();
+    } catch (err) {
+      notify("更新失败：" + err.message, "error");
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = origText;
+      }
+    }
+  }
+
   // Event bindings
+  var $btnCheckUpdates = document.getElementById("btn-check-updates");
+  if ($btnCheckUpdates) $btnCheckUpdates.addEventListener("click", checkAllUpdates);
   document.getElementById("btn-refresh").addEventListener("click", refreshAll);
   document.getElementById("btn-open-add").addEventListener("click", openModal);
   document.getElementById("btn-close-modal").addEventListener("click", closeModal);

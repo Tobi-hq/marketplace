@@ -27,6 +27,8 @@ from tobi_plugin_sdk import PluginUiTree
 
 from .manifest import DshAuditReport, DshBundleSpec, audit_dsh_source, resolve_dsh_source
 from .registry import DshBundleRegistry
+from .theme_import import has_installed_dsh_themes, install_dsh_themes_to_user_dir
+from .updater import check_all_bundle_updates, extract_npm_package_name
 
 _WORKER_SCRIPT = Path(__file__).resolve().parent / "runtime" / "dsh_worker.mjs"
 
@@ -338,6 +340,231 @@ class DshBridgeManager:
             except asyncio.CancelledError:
                 _append_log("[tobi] 安装已取消")
                 job["error"] = "安装已取消"
+                job["status"] = "cancelled"
+            except Exception as exc:
+                if job.get("status") != "cancelled":
+                    _append_log(f"[error] {exc}")
+                    job["error"] = str(exc)
+                    job["status"] = "error"
+            finally:
+                job.pop("_proc", None)
+                job["finished_at"] = time.monotonic()
+
+        job["_task"] = asyncio.create_task(_runner())
+        return self.get_install_job(job_id)
+
+    async def check_updates(self, *, registry: str = "", timeout: float = 8.0) -> list[dict[str, Any]]:
+        """Concurrently check npm latest versions for all installed bundles."""
+        records = self._registry.all_records()
+        return await check_all_bundle_updates(records, registry_override=registry, timeout=timeout)
+
+    def start_update_job(
+        self,
+        source_path: str,
+        *,
+        pinned_abi: str = "1",
+        node_executable: str = "",
+        registry: str = "",
+        allowlisted_env_keys: tuple[str, ...] = (),
+        explicit_secret: str | None = None,
+        timeout: float = 240.0,
+    ) -> dict[str, Any]:
+        """Update an already-installed npm dsh bundle in-place, preserving config & Tobi themes."""
+        rec = self._registry.get(source_path)
+        if not rec:
+            raise KeyError(f"Bundle not found: {source_path}")
+        pkg_name = extract_npm_package_name(rec)
+        if not pkg_name:
+            raise ValueError("该插件为本地路径安装，不支持从 npm 自动更新")
+
+        npm_bin = resolve_npm_binary(node_executable)
+        if not npm_bin:
+            raise RuntimeError("npm executable not found alongside Node.js or on PATH.")
+
+        old_version = str(rec.get("version") or "0.0.0")
+        old_enabled = bool(rec.get("enabled", False))
+        old_trusted = bool(rec.get("trusted", False))
+        reg = (registry or str(rec.get("registry_url") or "") or "https://registry.npmmirror.com").strip()
+        install_dir = Path(
+            str(rec.get("install_dir") or (self._bundles_dir / _slugify_package_spec(pkg_name)))
+        ).expanduser().resolve()
+        spec_latest = f"{pkg_name}@latest"
+        had_tobi_theme = has_installed_dsh_themes(source_path)
+
+        job_id = uuid.uuid4().hex[:10]
+        now = time.monotonic()
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "package_spec": spec_latest,
+            "status": "running",
+            "started_at": now,
+            "finished_at": None,
+            "logs": [f"$ npm install --ignore-scripts --legacy-peer-deps {spec_latest}"],
+            "result": None,
+            "error": None,
+        }
+        if len(self._install_jobs) >= 16:
+            oldest = next(iter(self._install_jobs))
+            self._install_jobs.pop(oldest, None)
+        self._install_jobs[job_id] = job
+
+        async def _runner() -> None:
+            def _append_log(line: str) -> None:
+                text_line = line.rstrip("\r\n")
+                if not text_line:
+                    return
+                logs: list[str] = job["logs"]
+                logs.append(text_line[:400])
+                if len(logs) > 200:
+                    del logs[: len(logs) - 200]
+
+            try:
+                # 1. Unload any currently running components of this bundle
+                norm_src = str(Path(source_path).expanduser().resolve())
+                to_unload = [
+                    pid
+                    for pid, sp in list(self._loaded_specs.items())
+                    if sp.source_path == norm_src
+                ]
+                for pid in to_unload:
+                    try:
+                        await self.unload_plugin(pid, timeout=10.0)
+                    except Exception:
+                        pass
+                if to_unload:
+                    _append_log(f"[tobi] 已停止旧版运行组件 ({len(to_unload)} 个)")
+
+                install_dir.mkdir(parents=True, exist_ok=True)
+                pkg_json = install_dir / "package.json"
+                if not pkg_json.is_file():
+                    pkg_json.write_text(
+                        json.dumps({"name": "tobi-dsh-bundle-env", "private": True, "version": "1.0.0"}),
+                        encoding="utf-8",
+                    )
+
+                node_bin = resolve_node_binary(node_executable)
+                extra_dir = str(Path(node_bin).parent) if node_bin else str(Path(npm_bin).parent)
+                env = build_scrubbed_worker_env(extra_path_dir=extra_dir)
+                creationflags = (
+                    getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+                )
+
+                cmd_args = [
+                    npm_bin,
+                    "install",
+                    "--loglevel=http",
+                    "--no-audit",
+                    "--no-fund",
+                    "--omit=dev",
+                    "--ignore-scripts",
+                    "--legacy-peer-deps",
+                    "--fetch-retries=1",
+                    "--fetch-retry-mintimeout=1500",
+                    "--fetch-retry-maxtimeout=5000",
+                    "--fetch-timeout=20000",
+                ]
+                if reg and reg.startswith("https://"):
+                    cmd_args.extend(["--registry", reg])
+                    env["npm_config_registry"] = reg
+                empty_npmrc = install_dir / ".tobi-npmrc"
+                if not empty_npmrc.exists():
+                    empty_npmrc.write_text("", encoding="utf-8")
+                env["npm_config_userconfig"] = str(empty_npmrc)
+                cmd_args.append(spec_latest)
+
+                _append_log(f"[tobi] updating {pkg_name} ({old_version} -> latest) in {install_dir}")
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd_args,
+                    cwd=str(install_dir),
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                    creationflags=creationflags,
+                )
+                job["_proc"] = proc
+
+                async def _drain() -> None:
+                    assert proc.stdout is not None
+                    while True:
+                        raw_line = await proc.stdout.readline()
+                        if not raw_line:
+                            break
+                        _append_log(raw_line.decode("utf-8", errors="ignore"))
+
+                try:
+                    await asyncio.wait_for(asyncio.gather(_drain(), proc.wait()), timeout=timeout)
+                except TimeoutError as exc:
+                    proc.kill()
+                    await proc.wait()
+                    raise RuntimeError(f"npm update timed out after {timeout:.0f}s for '{pkg_name}'") from exc
+
+                if proc.returncode != 0:
+                    tail = "\n".join(job["logs"][-12:])
+                    raise RuntimeError(f"npm update failed ({proc.returncode}):\n{tail}")
+
+                _append_log("[tobi] 重新解析清单与静态安全审计...")
+                installed_pkg = _extract_installed_pkg_dir(install_dir)
+                spec_obj = resolve_dsh_source(installed_pkg, pinned_abi=pinned_abi)
+                report = self.audit_source(installed_pkg, pinned_abi=pinned_abi)
+                install_cmd = " ".join(cmd_args)
+                record = self._registry.upsert(
+                    spec_obj,
+                    package_spec=pkg_name,
+                    install_dir=str(install_dir),
+                    install_cmd=install_cmd,
+                    registry_url=reg or "https://registry.npmjs.org",
+                    audit=report.model_dump(),
+                    trusted=old_trusted,
+                    enabled=old_enabled,
+                )
+                if old_trusted:
+                    self._trusted_pins[spec_obj.source_path] = spec_obj.sha256
+
+                reloaded = False
+                if old_enabled and old_trusted:
+                    _append_log("[tobi] 正在热重载新版组件（保留原组件配置）...")
+                    try:
+                        await self.load_bundle(
+                            spec_obj.source_path,
+                            pinned_abi=pinned_abi,
+                            require_trust_pin=True,
+                            node_executable=node_executable,
+                            allowlisted_env_keys=allowlisted_env_keys,
+                            explicit_secret=explicit_secret,
+                            timeout=30.0,
+                        )
+                        reloaded = True
+                    except Exception as reload_exc:
+                        _append_log(f"[warn] 自动热重载失败（可手动开启）: {reload_exc}")
+
+                theme_updated = False
+                if had_tobi_theme:
+                    try:
+                        install_dsh_themes_to_user_dir(installed_pkg, preserve_user_edits=True)
+                        theme_updated = True
+                        _append_log("[tobi] 已原地更新 Tobi 外观主题（保留自定义名称、壁纸与字体设置）")
+                    except Exception as theme_exc:
+                        _append_log(f"[warn] 主题原地同步跳过: {theme_exc}")
+
+                new_version = str(record.get("version") or "0.0.0")
+                _append_log(f"[tobi] 更新完成: {pkg_name} {old_version} -> {new_version}")
+                job["result"] = {
+                    "ok": True,
+                    "package_spec": pkg_name,
+                    "old_version": old_version,
+                    "new_version": new_version,
+                    "reloaded": reloaded,
+                    "theme_updated": theme_updated,
+                    "package_path": str(installed_pkg),
+                    "install_cmd": install_cmd,
+                    "audit": report.model_dump(),
+                    "record": record,
+                }
+                job["status"] = "done"
+            except asyncio.CancelledError:
+                _append_log("[tobi] 更新已取消")
+                job["error"] = "更新已取消"
                 job["status"] = "cancelled"
             except Exception as exc:
                 if job.get("status") != "cancelled":

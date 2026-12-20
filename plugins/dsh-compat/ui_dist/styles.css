@@ -111,6 +111,11 @@ body {
   color: var(--safe-fg);
 }
 
+.pill-update {
+  background: rgba(37, 99, 235, 0.14);
+  color: #2563eb;
+}
+
 .pill-warn {
   background: var(--warn-bg);
   color: var(--warn-fg);
