@@ -810,7 +810,11 @@ async def rpc_client_entries(ctx: RpcContext, params: dict[str, Any]) -> dict[st
         explicit_secret=cfg["explicit_secret"],
         timeout=cfg["timeout"],
     )
-    return {"ok": True, "entries": manager.list_client_entries()}
+    return {
+        "ok": True,
+        "entries": manager.list_client_entries(),
+        "tap_assets": await manager.list_tap_index_assets(),
+    }
 
 
 @app.rpc("client_chunk")

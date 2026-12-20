@@ -135,6 +135,8 @@ const loadedPlugins = new Map();
 // Virtual in-memory webServer route table (zero host TCP ports opened).
 /** @type {Array<{pluginId: string, kind: string, path: string, handler: Function}>} */
 const webServerRoutes = [];
+/** @type {Array<{pluginId: string, kind: "script" | "style", path: string}>} */
+const tapIndexAssets = [];
 const liveSessions = new Map();
 
 function upsertLiveSession(sessionId, cwd) {
@@ -202,6 +204,45 @@ function createCordisContext(pluginState) {
     registerUpgrade(_routePath, _handler) {
       // Sandboxed virtual HTTP proxy intentionally does not expose raw WebSocket upgrades
       return addDisposer(() => {});
+    },
+    tapIndex(fn) {
+      // Never mutate host index.html; safely extract ONLY same-origin relative <script src="/...">
+      // and <link rel="stylesheet" href="/..."> tags to load inside the sandboxed overlay iframe.
+      const added = [];
+      if (typeof fn === "function") {
+        try {
+          const probe = fn("<!doctype html><html><head></head><body></body></html>");
+          if (typeof probe === "string" && probe.length <= 200_000) {
+            const scriptRe = /<script\b[^>]*\bsrc=["'](\/(?!\/)[^"'\s>]+)["'][^>]*>/gi;
+            let m;
+            while ((m = scriptRe.exec(probe)) !== null) {
+              const p = m[1];
+              if (!tapIndexAssets.some((a) => a.pluginId === pluginState.id && a.kind === "script" && a.path === p)) {
+                const entry = { pluginId: pluginState.id, kind: "script", path: p };
+                tapIndexAssets.push(entry);
+                added.push(entry);
+              }
+            }
+            const styleRe = /<link\b[^>]*\brel=["']stylesheet["'][^>]*\bhref=["'](\/(?!\/)[^"'\s>]+)["'][^>]*>/gi;
+            while ((m = styleRe.exec(probe)) !== null) {
+              const p = m[1];
+              if (!tapIndexAssets.some((a) => a.pluginId === pluginState.id && a.kind === "style" && a.path === p)) {
+                const entry = { pluginId: pluginState.id, kind: "style", path: p };
+                tapIndexAssets.push(entry);
+                added.push(entry);
+              }
+            }
+          }
+        } catch (err) {
+          writeErr(`[${pluginState.id}:warn] tapIndex probe failed:`, err?.message || err);
+        }
+      }
+      return addDisposer(() => {
+        for (const item of added) {
+          const idx = tapIndexAssets.indexOf(item);
+          if (idx >= 0) tapIndexAssets.splice(idx, 1);
+        }
+      });
     },
   };
 
@@ -922,6 +963,15 @@ rl.on("line", async (line) => {
             plugin_id: r.pluginId,
             kind: r.kind,
             path: r.path,
+          })),
+        };
+        break;
+      case "list_tap_index_assets":
+        result = {
+          assets: tapIndexAssets.map((a) => ({
+            plugin_id: a.pluginId,
+            kind: a.kind,
+            path: a.path,
           })),
         };
         break;

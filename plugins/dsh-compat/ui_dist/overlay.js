@@ -96,10 +96,50 @@
     }
   }
 
+  var mountedTapAssets = {};
+
+  async function mountTapAsset(asset) {
+    if (!asset || !asset.path || asset.path.indexOf("/") !== 0 || asset.path.indexOf("//") === 0) return;
+    var key = String(asset.plugin_id || "") + "::" + String(asset.kind || "script") + "::" + String(asset.path);
+    if (mountedTapAssets[key]) return;
+    mountedTapAssets[key] = { loading: true };
+    try {
+      var resp = await window.fetch(asset.path, { cache: "no-store" });
+      if (!resp || !resp.ok) {
+        delete mountedTapAssets[key];
+        return;
+      }
+      var text = await resp.text();
+      if (!text) {
+        delete mountedTapAssets[key];
+        return;
+      }
+      if (asset.kind === "style") {
+        var styleEl = document.createElement("style");
+        styleEl.setAttribute("data-dsh-tap-asset", key);
+        styleEl.textContent = text;
+        document.head.appendChild(styleEl);
+        mountedTapAssets[key] = { el: styleEl };
+      } else {
+        var scriptEl = document.createElement("script");
+        scriptEl.setAttribute("data-dsh-tap-asset", key);
+        scriptEl.textContent = text;
+        document.body.appendChild(scriptEl);
+        mountedTapAssets[key] = { el: scriptEl };
+      }
+    } catch (err) {
+      delete mountedTapAssets[key];
+      if (typeof console !== "undefined" && console.warn) {
+        console.warn("[dsh-compat] sandboxed tapIndex asset skipped (" + asset.path + "):", err);
+      }
+    }
+  }
+
   async function syncOverlays() {
     try {
       var res = await rt.callPluginRpc("client_entries", {});
       var entries = (res && res.entries) || [];
+      var tapAssets = (res && res.tap_assets) || [];
       var activeKeys = {};
       for (var i = 0; i < entries.length; i += 1) {
         activeKeys[entries[i].source_path] = true;
@@ -110,6 +150,21 @@
       });
       Object.keys(failedClients).forEach(function (k) {
         if (!activeKeys[k]) delete failedClients[k];
+      });
+      var activeTapKeys = {};
+      for (var t = 0; t < tapAssets.length; t += 1) {
+        var tk = String(tapAssets[t].plugin_id || "") + "::" + String(tapAssets[t].kind || "script") + "::" + String(tapAssets[t].path || "");
+        activeTapKeys[tk] = true;
+        await mountTapAsset(tapAssets[t]);
+      }
+      Object.keys(mountedTapAssets).forEach(function (k) {
+        if (!activeTapKeys[k]) {
+          var rec = mountedTapAssets[k];
+          if (rec && rec.el && rec.el.parentNode) {
+            try { rec.el.parentNode.removeChild(rec.el); } catch (_) {}
+          }
+          delete mountedTapAssets[k];
+        }
       });
       pushHitRects(true);
       setTimeout(function () { pushHitRects(false); }, 100);

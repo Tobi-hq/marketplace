@@ -1061,6 +1061,17 @@ class DshBridgeManager:
             timeout=timeout,
         )
 
+    async def list_tap_index_assets(self, *, timeout: float = 5.0) -> list[dict[str, Any]]:
+        """Return safe relative script/style paths captured from ``ctx.webServer.tapIndex``."""
+        if not self.is_running:
+            return []
+        try:
+            res = await self._rpc("list_tap_index_assets", {}, timeout=timeout)
+            assets = res.get("assets")
+            return assets if isinstance(assets, list) else []
+        except Exception:
+            return []
+
     async def render_views(self, *, timeout: float = 15.0) -> list[dict[str, Any]]:
         if not self.is_running:
             return []
