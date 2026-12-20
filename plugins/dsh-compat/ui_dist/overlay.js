@@ -121,7 +121,7 @@
         document.head.appendChild(styleEl);
         mountedTapAssets[key] = { el: styleEl };
       } else if (asset.staged_url) {
-        var scriptEl = await rt.loadScriptUrl(asset.staged_url);
+        var scriptEl = await rt.loadExternalScript(asset.staged_url);
         mountedTapAssets[key] = { el: scriptEl };
       } else {
         delete mountedTapAssets[key];
