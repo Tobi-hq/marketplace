@@ -104,28 +104,27 @@
     if (mountedTapAssets[key]) return;
     mountedTapAssets[key] = { loading: true };
     try {
-      var resp = await window.fetch(asset.path, { cache: "no-store" });
-      if (!resp || !resp.ok) {
-        delete mountedTapAssets[key];
-        return;
-      }
-      var text = await resp.text();
-      if (!text) {
-        delete mountedTapAssets[key];
-        return;
-      }
       if (asset.kind === "style") {
+        var resp = await window.fetch(asset.path, { cache: "no-store" });
+        if (!resp || !resp.ok) {
+          delete mountedTapAssets[key];
+          return;
+        }
+        var cssText = await resp.text();
+        if (!cssText) {
+          delete mountedTapAssets[key];
+          return;
+        }
         var styleEl = document.createElement("style");
         styleEl.setAttribute("data-dsh-tap-asset", key);
-        styleEl.textContent = text;
+        styleEl.textContent = cssText;
         document.head.appendChild(styleEl);
         mountedTapAssets[key] = { el: styleEl };
-      } else {
-        var scriptEl = document.createElement("script");
-        scriptEl.setAttribute("data-dsh-tap-asset", key);
-        scriptEl.textContent = text;
-        document.body.appendChild(scriptEl);
+      } else if (asset.staged_url) {
+        var scriptEl = await rt.loadScriptUrl(asset.staged_url);
         mountedTapAssets[key] = { el: scriptEl };
+      } else {
+        delete mountedTapAssets[key];
       }
     } catch (err) {
       delete mountedTapAssets[key];

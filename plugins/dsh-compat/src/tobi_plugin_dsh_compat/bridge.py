@@ -12,6 +12,7 @@ Security invariants:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -1061,16 +1062,80 @@ class DshBridgeManager:
             timeout=timeout,
         )
 
-    async def list_tap_index_assets(self, *, timeout: float = 5.0) -> list[dict[str, Any]]:
-        """Return safe relative script/style paths captured from ``ctx.webServer.tapIndex``."""
+    async def list_tap_index_assets(self, *, timeout: float = 10.0) -> list[dict[str, Any]]:
+        """Return safe relative script/style paths captured from ``ctx.webServer.tapIndex``.
+
+        Script assets are staged into ``ui_dist/staged/tap_*.js`` so the sandboxed
+        overlay iframe can load them via ``<script src="staged/...">`` in strict
+        compliance with Tobi's ``script-src http://127.0.0.1:<port>`` CSP (zero inline JS).
+        """
         if not self.is_running:
             return []
         try:
             res = await self._rpc("list_tap_index_assets", {}, timeout=timeout)
-            assets = res.get("assets")
-            return assets if isinstance(assets, list) else []
+            raw_assets = res.get("assets")
+            if not isinstance(raw_assets, list):
+                return []
         except Exception:
             return []
+
+        staged_dir = Path(__file__).resolve().parents[2] / "ui_dist" / "staged"
+        try:
+            staged_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            staged_dir = None
+
+        out: list[dict[str, Any]] = []
+        active_tap_files: set[str] = set()
+        for item in raw_assets:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("kind") or "script")
+            path = str(item.get("path") or "")
+            plugin_id = str(item.get("plugin_id") or "")
+            if not path.startswith("/") or path.startswith("//"):
+                continue
+            entry: dict[str, Any] = {
+                "plugin_id": plugin_id,
+                "kind": kind,
+                "path": path,
+                "staged_url": "",
+            }
+            if kind == "script" and staged_dir is not None:
+                try:
+                    proxy_res = await self._rpc(
+                        "http_proxy",
+                        {"method": "GET", "path": path, "headers": {}, "body": ""},
+                        timeout=timeout,
+                    )
+                    if int(proxy_res.get("status") or 0) == 200:
+                        raw_body = str(proxy_res.get("body") or "")
+                        if proxy_res.get("is_base64"):
+                            import base64
+
+                            js_bytes = base64.b64decode(raw_body)
+                        else:
+                            js_bytes = raw_body.encode("utf-8")
+                        if js_bytes:
+                            digest = hashlib.sha256(js_bytes).hexdigest()
+                            fname = f"tap_{_slugify_package_spec(plugin_id)}_{digest[:8]}.js"
+                            dst = staged_dir / fname
+                            if not dst.is_file() or dst.stat().st_size != len(js_bytes):
+                                dst.write_bytes(js_bytes)
+                            active_tap_files.add(fname)
+                            entry["staged_url"] = f"staged/{fname}?v={digest[:10]}"
+                except Exception:
+                    pass
+            out.append(entry)
+
+        if staged_dir is not None:
+            for existing in staged_dir.glob("tap_*.js"):
+                if existing.name not in active_tap_files:
+                    try:
+                        existing.unlink()
+                    except OSError:
+                        pass
+        return out
 
     async def render_views(self, *, timeout: float = 15.0) -> list[dict[str, Any]]:
         if not self.is_running:
@@ -1256,9 +1321,11 @@ class DshBridgeManager:
                 }
             )
 
-        # Clean up staged scripts for disabled/removed plugins.
+        # Clean up staged scripts for disabled/removed plugins (preserve tap_*.js).
         if staged_dir is not None:
             for existing in staged_dir.glob("*.js"):
+                if existing.name.startswith("tap_"):
+                    continue
                 if existing.name not in active_staged_files:
                     try:
                         existing.unlink()
