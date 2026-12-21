@@ -175,12 +175,36 @@
   var pointerWatchdog = null;
   var lastHitSig = "";
   var hitTimer = null;
+  var lingerTimer = null;
   var SHADOW_PAD = 36;
+  var LINGER_MS = 70;
+  var animatingEls = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  var trackedRects = typeof Map !== "undefined" ? new Map() : null;
+
+  function scheduleLingerSync(delayMs) {
+    var wait = Math.max(16, delayMs || LINGER_MS);
+    if (lingerTimer) clearTimeout(lingerTimer);
+    lingerTimer = setTimeout(function () {
+      lingerTimer = null;
+      pushHitRects(false);
+    }, wait);
+  }
+
+  function hasActiveTransition(st) {
+    if (!st || !st.transitionDuration) return false;
+    var parts = String(st.transitionDuration).split(",");
+    for (var i = 0; i < parts.length; i += 1) {
+      if (parseFloat(parts[i]) > 0) return true;
+    }
+    return false;
+  }
 
   function collectVisibleHitRects() {
     var rects = [];
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
+    var now = Date.now();
+    var seenThisPass = typeof Set !== "undefined" ? new Set() : null;
 
     function addRect(x, y, w, h) {
       if (w <= 0 || h <= 0) return;
@@ -204,26 +228,50 @@
       rects.push({ x: x, y: y, w: w, h: h });
     }
 
+    function holdFadingRect(el, stillAnimated) {
+      if (!trackedRects) return;
+      var rec = trackedRects.get(el);
+      if (!rec) return;
+      if (!rec.holdUntil && (stillAnimated || rec.wasAnimated)) {
+        rec.holdUntil = now + LINGER_MS;
+      }
+      if (rec.holdUntil && rec.holdUntil > now) {
+        if (seenThisPass) seenThisPass.add(el);
+        addRect(rec.rect.x, rec.rect.y, rec.rect.w, rec.rect.h);
+        scheduleLingerSync(rec.holdUntil - now + 10);
+      }
+    }
+
     function visit(parent, depth) {
       if (!parent || !parent.children || depth > 12) return;
       for (var c = 0; c < parent.children.length; c += 1) {
         var el = parent.children[c];
-        if (!el || el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.hidden) continue;
+        if (!el || el.tagName === "SCRIPT" || el.tagName === "STYLE") continue;
         var st = window.getComputedStyle(el);
-        if (!st || st.display === "none" || st.visibility === "hidden") continue;
         var rect = el.getBoundingClientRect();
+        var isHidden = el.hidden || !st || st.display === "none" || st.visibility === "hidden";
         var isSlotWrapper = el.hasAttribute && el.hasAttribute("data-dsh-slot");
-        var isPassThrough = st.pointerEvents === "none";
+        var isPassThrough = st && st.pointerEvents === "none";
         var isZeroBox = rect.width <= 4 || rect.height <= 4;
         var isFullViewport = vw > 0 && vh > 0 && rect.width >= vw * 0.85 && rect.height >= vh * 0.85;
         var hasVisibleChrome =
-          (st.backgroundColor && st.backgroundColor !== "rgba(0, 0, 0, 0)" && st.backgroundColor !== "transparent") ||
-          (st.boxShadow && st.boxShadow !== "none") ||
-          (parseFloat(st.borderTopWidth || "0") > 0) ||
-          el.tagName === "IMG" ||
-          el.tagName === "VIDEO" ||
-          el.tagName === "CANVAS" ||
-          el.tagName === "SVG";
+          st &&
+          ((st.backgroundColor && st.backgroundColor !== "rgba(0, 0, 0, 0)" && st.backgroundColor !== "transparent") ||
+            (st.boxShadow && st.boxShadow !== "none") ||
+            (parseFloat(st.borderTopWidth || "0") > 0) ||
+            el.tagName === "IMG" ||
+            el.tagName === "VIDEO" ||
+            el.tagName === "CANVAS" ||
+            el.tagName === "SVG");
+
+        var isAnimName = Boolean(st && st.animationName && st.animationName !== "none");
+        var isTrackedAnim = Boolean(animatingEls && animatingEls.has(el));
+        var isAnimatedOrTrans = isAnimName || isTrackedAnim || hasActiveTransition(st);
+
+        if (isHidden) {
+          holdFadingRect(el, isAnimatedOrTrans);
+          continue;
+        }
 
         // Never turn a full-viewport backdrop, slot wrapper, zero-size wrapper, or
         // transparent pointer-events:none stage into a hit rect; drill into children.
@@ -233,15 +281,29 @@
           visit(el, depth + 1);
           continue;
         }
-        if (parseFloat(st.opacity || "1") <= 0.02) continue;
+        if (parseFloat(st.opacity || "1") <= 0.02) {
+          holdFadingRect(el, isAnimatedOrTrans);
+          continue;
+        }
 
         var hasShadow = Boolean(st.boxShadow && st.boxShadow !== "none");
-        var pad = hasShadow ? 42 : 4;
+        var hasFilter = Boolean(st.filter && st.filter !== "none");
+        var pad = (hasShadow || hasFilter || isAnimName || isTrackedAnim) ? 42 : 4;
         var x = Math.max(0, Math.floor(rect.left - pad));
         var y = Math.max(0, Math.floor(rect.top - pad));
         var right = Math.min(vw > 0 ? vw : rect.right + pad, Math.ceil(rect.right + pad));
         var bottom = Math.min(vh > 0 ? vh : rect.bottom + pad, Math.ceil(rect.bottom + pad));
-        addRect(x, y, right - x, bottom - y);
+        var box = { x: x, y: y, w: right - x, h: bottom - y };
+        if (trackedRects) {
+          trackedRects.set(el, {
+            rect: box,
+            lastSeenAt: now,
+            holdUntil: 0,
+            wasAnimated: isAnimatedOrTrans,
+          });
+          if (seenThisPass) seenThisPass.add(el);
+        }
+        addRect(box.x, box.y, box.w, box.h);
         // Also visit children in case a visible widget has overflow/absolute children (e.g. speech bubble above pet)
         if (el.children && el.children.length > 0 && depth < 6) {
           visit(el, depth + 1);
@@ -250,6 +312,23 @@
     }
 
     visit(document.body, 0);
+
+    // Keep rects briefly for recently animated elements that were detached from DOM
+    if (trackedRects) {
+      trackedRects.forEach(function (rec, el) {
+        if (seenThisPass && seenThisPass.has(el)) return;
+        if (!rec.holdUntil && rec.wasAnimated && now - rec.lastSeenAt < 300) {
+          rec.holdUntil = now + LINGER_MS;
+        }
+        if (rec.holdUntil && rec.holdUntil > now) {
+          addRect(rec.rect.x, rec.rect.y, rec.rect.w, rec.rect.h);
+          scheduleLingerSync(rec.holdUntil - now + 10);
+        } else if (now - rec.lastSeenAt > 2000) {
+          trackedRects.delete(el);
+        }
+      });
+    }
+
     return rects;
   }
 
@@ -353,8 +432,34 @@
   window.addEventListener("pointercancel", releasePointer, true);
   window.addEventListener("contextmenu", releasePointer, true);
   window.addEventListener("blur", releasePointer);
+  function onMotionStart(ev) {
+    var target = ev && ev.target;
+    if (animatingEls && target && target.nodeType === 1) {
+      animatingEls.add(target);
+    }
+    scheduleHitSync();
+  }
+
+  function onMotionEnd(ev) {
+    var target = ev && ev.target;
+    if (target && target.nodeType === 1) {
+      if (animatingEls) animatingEls.delete(target);
+      if (trackedRects && trackedRects.has(target)) {
+        var rec = trackedRects.get(target);
+        rec.holdUntil = Math.max(rec.holdUntil || 0, Date.now() + LINGER_MS);
+        scheduleLingerSync(LINGER_MS + 10);
+      }
+    }
+    scheduleHitSync();
+  }
+
   window.addEventListener("resize", scheduleHitSync);
-  document.addEventListener("transitionend", scheduleHitSync, true);
+  document.addEventListener("animationstart", onMotionStart, true);
+  document.addEventListener("animationend", onMotionEnd, true);
+  document.addEventListener("animationcancel", onMotionEnd, true);
+  document.addEventListener("transitionstart", onMotionStart, true);
+  document.addEventListener("transitionend", onMotionEnd, true);
+  document.addEventListener("transitioncancel", onMotionEnd, true);
 
   rt.postToHost({ type: "tobi:ready" });
   pushHitRects(true);
